@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block titulo %}Atendimento | MotoERP{% endblock %}
+{% block estilos %}<link rel="stylesheet" href="{{ url_for('static', filename='atendimento.css') }}">{% endblock %}
+{% block conteudo %}
+<div class="cabecalho"><div><h1>Central de Atendimento</h1><p class="sub">Conversas locais independentes · Ollama / Qwen3 4B</p></div></div>
+<p class="sub">Ambiente de teste: use identificações fictícias. O WhatsApp ainda não está conectado.</p>
+<div class="central-layout">
+    <aside class="painel bloco central-lista">
+        <h2>Meus atendimentos</h2>
+        <form method="post" action="{{ url_for('atendimento') }}" class="central-form">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="acao" value="criar">
+            <label for="novo-cliente">Identificação do cliente</label>
+            <input id="novo-cliente" name="cliente" maxlength="120" required placeholder="Cliente TESTE A">
+            <button type="submit" class="btn">+ Novo atendimento</button>
+        </form>
+        <form method="get" class="central-busca">
+            <label for="busca">Buscar conversa</label>
+            <input id="busca" name="busca" value="{{ busca }}" maxlength="120" placeholder="Nome do cliente">
+            <button type="submit" class="btn btn-fantasma btn-pequeno">Buscar</button>
+            {% if busca %}<a href="{{ url_for('atendimento') }}">Limpar</a>{% endif %}
+        </form>
+        <p class="sub">Até 100 resultados recentes</p>
+        <nav class="central-conversas" aria-label="Atendimentos">
+            {% for a in atendimentos %}
+            <a class="central-conversa" href="{{ url_for('atendimento', cid=a.id, busca=busca) }}" {% if atual and atual.id == a.id %}aria-current="page"{% endif %}>
+                <strong>{{ a.cliente }}</strong><span class="sub central-resumo">{{ a.ultimo }}</span>
+                <small class="sub">{{ a.atualizado_em|data_br }} · {{ a.itens }} item(ns)</small>
+            </a>
+            {% else %}<p class="sub">Nenhum atendimento encontrado.</p>{% endfor %}
+        </nav>
+    </aside>
+    {% if atual %}
+    <section class="painel bloco ia-chat central-chat">
+        <div class="ia-head"><h2>{{ atual.cliente }}</h2><span class="central-status">IA local</span></div>
+        <p class="sub">Simule mensagens deste cliente.</p>
+        <div class="ia-mensagens" id="mensagens" role="log" aria-label="Conversa selecionada">
+            <div class="ia-balao ia-assistente"><small>Assistente</small><p>Olá! Qual peça ou acessório você procura?</p></div>
+            {% for m in atual.estado.historico %}
+            <div class="ia-balao {{ 'ia-cliente' if m.role == 'cliente' else 'ia-assistente' }}"><small>{{ 'Cliente' if m.role == 'cliente' else 'Assistente' }}</small><p>{{ m.texto }}</p></div>
+            {% endfor %}
+        </div>
+        <form method="post" action="{{ url_for('atendimento') }}" id="analise">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="cid" value="{{ atual.id }}">
+            <input type="hidden" name="versao" value="{{ atual.versao }}">
+            <input type="hidden" name="acao" value="analisar">
+            <label for="mensagem">Mensagem do cliente</label>
+            <textarea id="mensagem" name="mensagem" rows="3" maxlength="1000" required placeholder="Ex.: Tem capacete LS2?"></textarea>
+            <button class="btn" type="submit">Enviar mensagem</button>
+            <p class="sub" id="espera" role="status" hidden>Consultando a IA local...</p>
+        </form>
+    </section>
+    <section class="painel bloco ia-carrinho central-carrinho">
+        <h2>Carrinho</h2><p class="sub">Rascunho de {{ atual.cliente }}. A reserva depende do funcionário.</p>
+        {% for item in linhas %}
+        <div class="ia-item"><h3>{{ item.nome }}</h3><p>{{ item.quantidade }} un. × {{ item.preco_centavos|centavos_real }}</p><p class="sub">Disponível agora: {{ item.disponivel }} un.</p><strong>{{ item.subtotal_centavos|centavos_real }}</strong>
+            {% if item.quantidade > item.disponivel %}<p class="aviso aviso-erro">Estoque insuficiente ou produto indisponível.</p>{% endif %}
+        </div>
+        {% else %}<p class="sub">Nenhum item no carrinho.</p>{% endfor %}
+        {% if linhas %}<p class="ia-total"><strong>Total</strong><strong>{{ total|centavos_real }}</strong></p>{% endif %}
+        {% if proposta %}
+        <form method="post" action="{{ url_for('atendimento') }}" id="confirmar">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="cid" value="{{ atual.id }}">
+            <input type="hidden" name="versao" value="{{ atual.versao }}">
+            <input type="hidden" name="acao" value="confirmar">
+            <input type="hidden" name="proposta" value="{{ proposta }}">
+            <label class="ia-check"><input type="checkbox" name="conferido" value="sim" required> Conferi itens, quantidades, preços e a aceitação do cliente.</label>
+            <button class="btn" type="submit">Confirmar e reservar pedido</button>
+            <p class="sub">Proposta válida por 10 minutos. O ERP revalida os dados antes de reservar.</p>
+        </form>
+        {% elif linhas %}<p class="sub">Envie uma nova mensagem para revisar o pedido antes de confirmar.</p>{% endif %}
+        <p><a href="{{ url_for('pedidos') }}">Ver pedidos reservados</a></p>
+    </section>
+    {% else %}
+    <section class="painel bloco central-vazio"><h2>Selecione ou crie um atendimento</h2><p class="sub">Cada cliente tem sua própria conversa e seu próprio carrinho.</p></section>
+    {% endif %}
+</div>
+{% if atual %}<script src="{{ url_for('static', filename='atendimento.js') }}" defer></script>{% endif %}
+{% endblock %}

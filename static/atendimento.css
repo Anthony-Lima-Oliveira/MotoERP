@@ -1,0 +1,15 @@
+.central-layout {display:grid;grid-template-columns:minmax(0, .85fr) minmax(0,1.45fr) minmax(0,1fr);gap:12px;align-items:start}
+.central-layout > * {min-width:0;overflow-wrap:anywhere}
+.central-form,.central-busca {display:grid;gap:7px;margin-bottom:16px}
+.central-form input,.central-busca input {min-width:0;width:100%}
+.central-form .btn,.central-busca .btn,.central-carrinho .btn {white-space:normal;text-align:center;justify-content:center;width:100%}
+.central-conversas {display:flex;flex-direction:column;gap:8px;max-height:500px;overflow:auto}
+.central-conversa {display:flex;flex-direction:column;gap:4px;background:var(--chassi);padding:10px;border:1px solid var(--linha);border-radius:8px;color:var(--texto);text-decoration:none}
+.central-conversa[aria-current="page"] {border-color:var(--azul);background:#18365b}
+.central-resumo {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.central-status {font-size:12px;color:var(--ok);border:1px solid var(--linha);padding:4px 8px;border-radius:12px}
+.central-chat .ia-mensagens {max-height:440px}
+.central-vazio {grid-column:2/-1;min-height:180px}
+.central-carrinho h3 {font-size:15px}
+@media(max-width:900px){.central-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.central-lista{grid-column:1/-1}.central-conversas{max-height:230px}.central-vazio{grid-column:1/-1}}
+@media(max-width:620px){.central-layout{grid-template-columns:minmax(0,1fr)}.central-chat .ia-mensagens{max-height:340px}}

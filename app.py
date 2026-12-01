@@ -3,6 +3,7 @@ from functools import wraps
 import math
 import json
 from models.conversa import estado_novo, linhas_carrinho, responder
+from models import atendimento as central
 import secrets
 import time
 from models.assistente import catalogo, interpretar, centavos, ErroAssistente
@@ -829,6 +830,73 @@ def assistente():
     r=session.get('assistente_proposta') or {}
     proposta=r.get('token') if r.get('cid')==cid and r.get('versao')==versao and r.get('user')==usuario and r.get('expira',0)>=time.time() and linhas and all(i['quantidade']<=i['disponivel'] for i in linhas) and r.get('itens')==[[i['id'],i['quantidade'],i['preco_centavos'],i['nome']] for i in linhas] else None
     return render_template('assistente.html',csrf=token,versao=versao,historico=estado['historico'],linhas=linhas,total=sum(i['subtotal_centavos'] for i in linhas),proposta=proposta)
+
+
+# ---------------- CENTRAL DE ATENDIMENTO (LOCAL) ----------------
+@app.route('/atendimento', methods=['GET', 'POST'])
+@login_required
+def atendimento():
+    usuario = session['user']
+    cid = request.form.get('cid', '') if request.method == 'POST' else request.args.get('cid', '')
+    busca = request.args.get('busca', '')[:120]
+    conn = conectar()
+    try:
+        if request.method == 'POST':
+            # O CSRF global protege esta rota; a versão impede ações em páginas antigas.
+            acao = request.form.get('acao')
+            try:
+                if acao == 'criar':
+                    conn.execute('BEGIN IMMEDIATE')
+                    cid = central.criar_atendimento(conn.cursor(), usuario, request.form.get('cliente', ''))
+                    conn.commit()
+                    flash('Atendimento criado.', 'ok')
+                elif acao == 'analisar':
+                    mensagem = request.form.get('mensagem', '').strip()
+                    if not 1 <= len(mensagem) <= 1000:
+                        raise central.ErroAtendimento('Digite uma mensagem de 1 a 1000 caracteres.')
+                    versao = int(request.form.get('versao', ''))
+                    conn.execute('BEGIN IMMEDIATE')
+                    estado, versao = central.iniciar_analise(conn.cursor(), usuario, cid, versao)
+                    conn.commit()
+                    # Consulta consistente e curta; nenhum lock durante a chamada ao Ollama.
+                    conn.execute('BEGIN')
+                    produtos = catalogo(conn.cursor())
+                    conn.rollback()
+                    novo, apto = responder(mensagem, produtos, estado)
+                    conn.execute('BEGIN IMMEDIATE')
+                    central.salvar_resposta(conn.cursor(), usuario, cid, versao, novo, apto, produtos)
+                    conn.commit()
+                elif acao == 'confirmar':
+                    versao = int(request.form.get('versao', ''))
+                    conn.execute('BEGIN IMMEDIATE')
+                    numero = central.confirmar(conn.cursor(), usuario, cid, versao,
+                        request.form.get('proposta', ''), request.form.get('conferido') == 'sim')
+                    conn.commit()
+                    flash(f'Pedido #{numero} reservado. Confira na aba Pedidos.', 'ok')
+                else:
+                    return 'Ação inválida', 400
+            except (ValueError, sqlite3.Error) as erro:
+                conn.rollback()
+                flash(str(erro) if isinstance(erro, ValueError) else 'Não foi possível gravar o atendimento. Tente novamente.', 'erro')
+            return redirect(url_for('atendimento', cid=cid) if cid else url_for('atendimento'))
+        conn.execute('BEGIN')
+        lista = central.listar(conn.cursor(), usuario, busca)
+        atual = central.carregar(conn.cursor(), usuario, cid) if cid else (central.carregar(conn.cursor(), usuario, lista[0]['id']) if lista else None)
+        if cid and atual is None:
+            return 'Atendimento não encontrado.', 404
+        produtos = {}
+        if atual:
+            try:
+                produtos = catalogo(conn.cursor())
+            except ErroAssistente as erro:
+                flash(str(erro), 'erro')
+        linhas = linhas_carrinho(atual['estado'], produtos) if atual else []
+        proposta = central.proposta_visivel(atual, produtos) if atual else None
+        conn.rollback()
+        return render_template('atendimento.html', atendimentos=lista, atual=atual, busca=busca,
+            linhas=linhas, total=sum(i['subtotal_centavos'] for i in linhas), proposta=proposta)
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":
