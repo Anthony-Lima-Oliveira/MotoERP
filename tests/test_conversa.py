@@ -49,7 +49,7 @@ class ConversaTest(unittest.TestCase):
         self.assertTrue(self.resposta('pedido',[('5',2)],'<script>alert(1)</script>'))
         env=Environment(loader=FileSystemLoader(str(Path(__file__).resolve().parents[1]/'templates')),autoescape=select_autoescape())
         env.filters['real']=lambda x:f'R$ {x:.2f}'
-        env.globals.update(url_for=lambda *a,**k:'#',session={'user':'admin','tipo':'admin'},request=type('R',(),{'path':'/assistente'})(),get_flashed_messages=lambda **k:[])
+        env.globals.update(url_for=lambda *a,**k:'#',csrf_token=lambda:'csrf',session={'user':'admin','tipo':'admin'},request=type('R',(),{'path':'/assistente'})(),get_flashed_messages=lambda **k:[])
         html=env.get_template('assistente.html').render(csrf='csrf',versao=1,historico=self.estado['historico'],linhas=linhas_carrinho(self.estado,self.prod),total=7000,proposta='token')
         self.assertIn('Confirmar e reservar pedido',html);self.assertIn('&lt;script&gt;',html)
         html=env.get_template('assistente.html').render(csrf='csrf',versao=0,historico=[],linhas=[],total=0,proposta=None)

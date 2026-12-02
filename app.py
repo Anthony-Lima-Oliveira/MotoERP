@@ -1,9 +1,10 @@
-from flask import Flask, render_template, request, redirect, session, flash, url_for
+from flask import Flask, render_template, request, redirect, session, flash, url_for, jsonify
 from functools import wraps
 import math
 import json
 from models.conversa import estado_novo, linhas_carrinho, responder
 from models import atendimento as central
+from models import notificacao
 import secrets
 import time
 from models.assistente import catalogo, interpretar, centavos, ErroAssistente
@@ -700,6 +701,37 @@ def vendas():
         resumo, historico = consultar_vendas(c, inicio, fim, admin)
         return render_template("vendas.html", produtos=produtos, periodo=periodo,
             admin=admin, resumo=resumo, vendas=historico, venda_token=secrets.token_urlsafe(32))
+    finally:
+        conn.close()
+
+
+# ---------------- NOTIFICAÇÕES ----------------
+@app.route('/api/notificacoes')
+def notificacoes_lista():
+    if 'user' not in session:
+        return jsonify(erro='Sessão expirada.'), 401
+    conn = conectar()
+    try:
+        conn.execute('BEGIN')
+        dados = notificacao.consultar(conn.cursor(), session['user'])
+        resposta = jsonify(dados)
+        resposta.headers['Cache-Control'] = 'no-store'
+        return resposta
+    finally:
+        conn.close()
+
+
+@app.route('/api/notificacoes/<int:pedido_id>/ler', methods=['POST'])
+@login_required
+def notificacoes_ler(pedido_id):
+    # O CSRF global protege esta rota, como os demais formulários POST.
+    conn = conectar()
+    try:
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if not notificacao.marcar_lida(conn.cursor(), session['user'], pedido_id):
+                return jsonify(erro='Notificação não encontrada.'), 404
+        return jsonify(ok=True)
     finally:
         conn.close()
 

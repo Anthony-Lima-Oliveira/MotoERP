@@ -1,0 +1,18 @@
+/* Sino fora do menu com rolagem: não interfere na navegação. */
+.notificacoes { position: relative; flex-shrink: 0; }
+.notificacoes [hidden] { display: none !important; }
+.notif-sino { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 38px; min-height: 36px; }
+.notif-contador { position: absolute; top: -6px; right: -6px; min-width: 19px; padding: 1px 4px; border-radius: 12px; background: #b42332; color: white; font-size: 11px; font-weight: 700; text-align: center; }
+.notif-painel { position: absolute; z-index: 20; right: 0; top: calc(100% + 12px); width: min(360px, calc(100vw - 24px)); max-height: min(65vh, 480px); overflow-y: auto; background: var(--garagem); border: 1px solid var(--linha); border-radius: var(--raio); box-shadow: 0 14px 32px #0008; padding: 14px; color: var(--texto); }
+.notif-cabecalho { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#notif-estado { font-size: 12px; margin: 10px 0; }
+.notif-lista { display: grid; gap: 8px; }
+.notif-item { padding: 11px; background: var(--chassi); border: 1px solid var(--linha); border-radius: 8px; overflow-wrap: anywhere; }
+.notif-item.nova { border-left: 3px solid var(--azul); }
+.notif-item p { margin: 4px 0; font-size: 13px; }
+.notif-item .sub { font-size: 12px; }
+.notif-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.pedido-notificado { scroll-margin-top: 155px; }
+.pedido-notificado:target { outline: 2px solid var(--azul-claro); outline-offset: 2px; }
+@media (max-width: 860px) { .notif-painel { position: fixed; right: 12px; top: 58px; } }
+@media (max-width: 380px) { .usuario .papel { display: none; } }

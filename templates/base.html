@@ -6,6 +6,7 @@
     <title>{% block titulo %}MotoERP{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='assistente.css') }}">
+    {% if session.get('user') %}<link rel="stylesheet" href="{{ url_for('static', filename='notificacoes.css') }}">{% endif %}
     {% block estilos %}{% endblock %}
 </head>
 
@@ -29,6 +30,18 @@
         </nav>
 
         <div class="usuario">
+            <div class="notificacoes" id="notificacoes" data-lista="{{ url_for('notificacoes_lista') }}" data-ler="{{ url_for('notificacoes_ler', pedido_id=0) }}" data-pedidos="{{ url_for('pedidos') }}" data-csrf="{{ csrf_token() }}">
+                <button type="button" id="notif-sino" class="notif-sino btn btn-fantasma btn-pequeno" aria-label="Notificações" aria-expanded="false" aria-controls="notif-painel">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
+                    <span id="notif-contador" class="notif-contador" hidden></span>
+                </button>
+                <section id="notif-painel" class="notif-painel" aria-label="Notificações de pedidos" hidden>
+                    <div class="notif-cabecalho"><strong>Notificações</strong><button type="button" id="notif-som" class="btn btn-fantasma btn-pequeno" aria-pressed="false">Ativar som</button></div>
+                    <p id="notif-estado" class="sub" role="status">Consultando pedidos...</p>
+                    <div id="notif-lista" class="notif-lista"></div>
+                </section>
+                <span id="notif-anuncio" class="sr-only" role="status"></span>
+            </div>
             <span><strong>{{ session['user'] }}</strong>
                 <span class="papel">{{ 'Administrador' if session.get('tipo') == 'admin' else 'Operador' }}</span>
             </span>
@@ -50,5 +63,6 @@
 </main>
 {% endblock %}
 
+{% if session.get('user') %}<script src="{{ url_for('static', filename='notificacoes.js') }}" defer></script>{% endif %}
 </body>
 </html>
