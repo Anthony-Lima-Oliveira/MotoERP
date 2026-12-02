@@ -884,19 +884,32 @@ def atendimento():
                     flash('Atendimento criado.', 'ok')
                 elif acao == 'analisar':
                     mensagem = request.form.get('mensagem', '').strip()
-                    if not 1 <= len(mensagem) <= 1000:
-                        raise central.ErroAtendimento('Digite uma mensagem de 1 a 1000 caracteres.')
                     versao = int(request.form.get('versao', ''))
                     conn.execute('BEGIN IMMEDIATE')
-                    estado, versao = central.iniciar_analise(conn.cursor(), usuario, cid, versao)
+                    analise = central.receber_mensagem(conn.cursor(), usuario, cid, versao, mensagem)
                     conn.commit()
-                    # Consulta consistente e curta; nenhum lock durante a chamada ao Ollama.
-                    conn.execute('BEGIN')
-                    produtos = catalogo(conn.cursor())
-                    conn.rollback()
-                    novo, apto = responder(mensagem, produtos, estado)
+                    if analise is not None:
+                        estado, versao = analise
+                        # Nenhum lock durante a chamada ao Ollama.
+                        conn.execute('BEGIN')
+                        produtos = catalogo(conn.cursor())
+                        conn.rollback()
+                        novo, apto = responder(mensagem, produtos, estado)
+                        conn.execute('BEGIN IMMEDIATE')
+                        central.salvar_resposta(conn.cursor(), usuario, cid, versao, novo, apto, produtos)
+                        conn.commit()
+                elif acao in ('assumir', 'responder_humano', 'devolver_ia', 'revisar_carrinho'):
+                    versao = int(request.form.get('versao', ''))
                     conn.execute('BEGIN IMMEDIATE')
-                    central.salvar_resposta(conn.cursor(), usuario, cid, versao, novo, apto, produtos)
+                    c = conn.cursor()
+                    if acao == 'assumir':
+                        central.assumir(c, usuario, cid, versao)
+                    elif acao == 'responder_humano':
+                        central.responder_humano(c, usuario, cid, versao, request.form.get('mensagem', ''))
+                    elif acao == 'devolver_ia':
+                        central.devolver_ia(c, usuario, cid, versao)
+                    else:
+                        central.revisar_carrinho(c, usuario, cid, versao, catalogo(c))
                     conn.commit()
                 elif acao == 'confirmar':
                     versao = int(request.form.get('versao', ''))

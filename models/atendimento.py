@@ -1,10 +1,12 @@
 """Atendimentos locais independentes. Escritas feitas em transações curtas."""
 import json
 import secrets
+import re
+import unicodedata
 import time
 from datetime import datetime
 
-from models.assistente import centavos, ErroAssistente
+from models.assistente import centavos
 from models.conversa import estado_novo, linhas_carrinho
 from models.pedido import criar_pedido
 
@@ -17,7 +19,10 @@ def criar_tabelas_atendimento(c):
     c.execute('''CREATE TABLE IF NOT EXISTS atendimentos (
         id TEXT PRIMARY KEY, usuario TEXT NOT NULL, cliente TEXT NOT NULL,
         versao INTEGER NOT NULL DEFAULT 0, estado TEXT NOT NULL,
-        proposta TEXT, atualizado_em TEXT NOT NULL)''')
+        proposta TEXT, atualizado_em TEXT NOT NULL,
+        modo TEXT NOT NULL DEFAULT 'ia' CHECK(modo IN ('ia','aguardando','humano')))''')
+    if 'modo' not in [r[1] for r in c.execute('PRAGMA table_info(atendimentos)')]:
+        c.execute("ALTER TABLE atendimentos ADD COLUMN modo TEXT NOT NULL DEFAULT 'ia' CHECK(modo IN ('ia','aguardando','humano'))")
     c.execute('CREATE INDEX IF NOT EXISTS idx_atendimento_usuario ON atendimentos(usuario, atualizado_em)')
 
 
@@ -40,38 +45,130 @@ def criar_atendimento(c, usuario, cliente):
 
 
 def carregar(c, usuario, cid):
-    row = c.execute('SELECT id,cliente,versao,estado,proposta,atualizado_em FROM atendimentos WHERE id=? AND usuario=?',
+    row = c.execute('SELECT id,cliente,versao,estado,proposta,atualizado_em,modo FROM atendimentos WHERE id=? AND usuario=?',
                     (cid, usuario)).fetchone()
     if row is None:
         return None
     return dict(id=row[0], cliente=row[1], versao=row[2], estado=json.loads(row[3]),
-                proposta=json.loads(row[4]) if row[4] else None, atualizado_em=row[5])
+                proposta=json.loads(row[4]) if row[4] else None, atualizado_em=row[5], modo=row[6])
 
 
 def listar(c, usuario, busca=''):
     # Busca por texto literal (sem curingas). Limite apenas da lista, não do armazenamento.
-    rows = c.execute('''SELECT id,cliente,estado,atualizado_em FROM atendimentos
+    rows = c.execute('''SELECT id,cliente,estado,atualizado_em,modo FROM atendimentos
         WHERE usuario=? AND instr(lower(cliente),lower(?))>0
         ORDER BY atualizado_em DESC,id LIMIT 100''', (usuario, busca)).fetchall()
     resultado = []
-    for cid, cliente, bruto, atualizado in rows:
+    for cid, cliente, bruto, atualizado, modo in rows:
         estado = json.loads(bruto)
         historico = estado['historico']
         resultado.append(dict(id=cid, cliente=cliente, ultimo=historico[-1]['texto'] if historico else 'Sem mensagens',
-                              itens=len(estado['carrinho']), atualizado_em=atualizado[:16]))
+                              itens=len(estado['carrinho']), atualizado_em=atualizado[:16], modo=modo))
     return resultado
 
 
-def iniciar_analise(c, usuario, cid, versao):
-    """Invalida a proposta anterior antes de chamar a IA (sem manter lock durante a chamada)."""
+def exigir_atual(c, usuario, cid, versao):
     atual = carregar(c, usuario, cid)
     if atual is None or atual['versao'] != versao:
         raise ErroAtendimento('A conversa mudou ou não está disponível. Atualize a página.')
-    cur = c.execute('UPDATE atendimentos SET versao=versao+1, proposta=NULL, atualizado_em=? WHERE id=? AND usuario=? AND versao=?',
-                    (agora(), cid, usuario, versao))
+    return atual
+
+
+def acrescentar(estado, *mensagens):
+    return {**estado, 'historico': (estado['historico'] + list(mensagens))[-20:]}
+
+
+def gravar_estado(c, usuario, atual, estado, modo, proposta=None):
+    """Uma única atualização condicional; a versão invalida respostas e propostas antigas."""
+    cur = c.execute('''UPDATE atendimentos SET versao=versao+1, estado=?, modo=?, proposta=?, atualizado_em=?
+        WHERE id=? AND usuario=? AND versao=? AND modo=?''',
+        (serializar(estado), modo, serializar(proposta) if proposta else None, agora(),
+         atual['id'], usuario, atual['versao'], atual['modo']))
     if cur.rowcount != 1:
         raise ErroAtendimento('A conversa mudou. Atualize a página.')
-    return atual['estado'], versao + 1
+
+
+def texto_valido(mensagem):
+    if not isinstance(mensagem, str) or not 1 <= len(mensagem.strip()) <= 1000:
+        raise ErroAtendimento('Digite uma mensagem de 1 a 1000 caracteres.')
+    return mensagem.strip()
+
+
+def solicita_humano(mensagem):
+    """Reconhece solicitações explícitas sem depender da interpretação do modelo."""
+    texto = unicodedata.normalize('NFKD', mensagem.casefold())
+    texto = ''.join(ch for ch in texto if not unicodedata.combining(ch))
+    texto = re.sub(r'[^a-z0-9 ]+', ' ', texto)
+    texto = ' '.join(texto.split())
+    pessoa = r'(?:um |uma |o |a |algum |alguma )?(?:vendedor(?:a)?|atendente(?: humano| humana)?|funcionario(?:a)?|humano(?:a)?|pessoa(?: real)?|balconista|atendimento humano)'
+    if re.search(r'\bnao\s+(?:quero|preciso|gostaria|posso|pode|chame|chama|transfira|transfere)\b', texto):
+        return False
+    return bool(re.search(r'\b(?:falar|conversar|entrar em contato)\s+com\s+' + pessoa + r'\b', texto)
+                or re.search(r'\b(?:chama|chame|chamar|quero|preciso de|me passa|me passe|transfere para|transfira para)\s+' + pessoa + r'\b', texto)
+                or re.fullmatch(r'(?:atendimento humano|atendente humano|falar com humano|humano|vendedor|atendente)', texto))
+
+
+def iniciar_analise(c, usuario, cid, versao, mensagem=None):
+    """Invalida a proposta e preserva a mensagem mesmo se a IA for interrompida."""
+    atual = exigir_atual(c, usuario, cid, versao)
+    if atual['modo'] != 'ia':
+        raise ErroAtendimento('A IA está pausada neste atendimento.')
+    estado = atual['estado']
+    salvo = acrescentar(estado, dict(role='cliente', texto=texto_valido(mensagem))) if mensagem is not None else estado
+    gravar_estado(c, usuario, atual, salvo, 'ia')
+    # O modelo recebe o contexto anterior; responder acrescentará a mensagem uma só vez.
+    return estado, versao + 1
+
+
+def receber_mensagem(c, usuario, cid, versao, mensagem):
+    """Retorna contexto para IA, ou None quando a mensagem foi salva sem IA."""
+    mensagem = texto_valido(mensagem)
+    atual = exigir_atual(c, usuario, cid, versao)
+    modo = atual['modo']
+    if modo == 'ia' and not solicita_humano(mensagem):
+        return iniciar_analise(c, usuario, cid, versao, mensagem)
+    estado = acrescentar(atual['estado'], dict(role='cliente', texto=mensagem))
+    if modo == 'ia':
+        modo = 'aguardando'
+        estado = acrescentar(estado, dict(role='sistema', texto='Solicitação recebida. Aguarde um funcionário assumir o atendimento.'))
+    gravar_estado(c, usuario, atual, estado, modo)
+    return None
+
+
+def assumir(c, usuario, cid, versao):
+    atual = exigir_atual(c, usuario, cid, versao)
+    if atual['modo'] not in ('ia', 'aguardando'):
+        raise ErroAtendimento('O atendimento já está em modo humano.')
+    estado = acrescentar(atual['estado'], dict(role='sistema', texto=f'{usuario} assumiu o atendimento. A IA está pausada.'))
+    gravar_estado(c, usuario, atual, estado, 'humano')
+
+
+def responder_humano(c, usuario, cid, versao, mensagem):
+    atual = exigir_atual(c, usuario, cid, versao)
+    if atual['modo'] != 'humano':
+        raise ErroAtendimento('Assuma o atendimento antes de responder.')
+    estado = acrescentar(atual['estado'], dict(role='funcionario', texto=texto_valido(mensagem)))
+    gravar_estado(c, usuario, atual, estado, 'humano')
+
+
+def devolver_ia(c, usuario, cid, versao):
+    atual = exigir_atual(c, usuario, cid, versao)
+    if atual['modo'] != 'humano':
+        raise ErroAtendimento('Somente atendimentos humanos podem ser devolvidos à IA.')
+    estado = acrescentar(atual['estado'], dict(role='sistema', texto='Atendimento devolvido à IA. Ela responderá à próxima mensagem do cliente.'))
+    gravar_estado(c, usuario, atual, estado, 'ia')
+
+
+def revisar_carrinho(c, usuario, cid, versao, produtos):
+    atual = exigir_atual(c, usuario, cid, versao)
+    if atual['modo'] != 'humano':
+        raise ErroAtendimento('Assuma o atendimento para revisar o carrinho manualmente.')
+    linhas = linhas_carrinho(atual['estado'], produtos)
+    if not linhas or not all(i['id'] in produtos and 0 < i['quantidade'] <= i['disponivel'] for i in linhas):
+        raise ErroAtendimento('Carrinho vazio ou estoque insuficiente. Não foi criada uma proposta.')
+    proposta = dict(token=secrets.token_urlsafe(24), expira=int(time.time())+600,
+                    versao=versao+1, itens=itens_proposta(linhas))
+    gravar_estado(c, usuario, atual, atual['estado'], 'humano', proposta)
 
 
 def itens_proposta(linhas):
@@ -85,7 +182,8 @@ def salvar_resposta(c, usuario, cid, versao, estado, apto, produtos):
         proposta = dict(token=secrets.token_urlsafe(24), expira=int(time.time())+600,
                         versao=versao+1, itens=itens_proposta(linhas))
     cur = c.execute('''UPDATE atendimentos SET versao=versao+1, estado=?, proposta=?, atualizado_em=?
-        WHERE id=? AND usuario=? AND versao=?''',
+        WHERE id=? AND usuario=? AND versao=? AND modo='ia'
+        ''',
         (serializar(estado), serializar(proposta) if proposta else None, agora(), cid, usuario, versao))
     if cur.rowcount != 1:
         raise ErroAtendimento('A conversa mudou durante a análise. Envie a mensagem novamente.')
@@ -94,7 +192,7 @@ def salvar_resposta(c, usuario, cid, versao, estado, apto, produtos):
 def proposta_visivel(atendimento, produtos):
     r = atendimento['proposta']
     linhas = linhas_carrinho(atendimento['estado'], produtos)
-    if (r and r['versao'] == atendimento['versao'] and r['expira'] >= time.time()
+    if (atendimento['modo'] != 'aguardando' and r and r['versao'] == atendimento['versao'] and r['expira'] >= time.time()
             and linhas and all(0 < i['quantidade'] <= i['disponivel'] and i['id'] in produtos for i in linhas)
             and r['itens'] == itens_proposta(linhas)):
         return r['token']
@@ -105,7 +203,7 @@ def confirmar(c, usuario, cid, versao, token, conferido):
     """Chamar em BEGIN IMMEDIATE. Pedido, confirmação e limpeza do carrinho são atômicos."""
     atual = carregar(c, usuario, cid)
     r = atual['proposta'] if atual else None
-    if (not atual or atual['versao'] != versao or not r or r['versao'] != versao
+    if (not atual or atual['modo'] == 'aguardando' or atual['versao'] != versao or not r or r['versao'] != versao
             or r['expira'] < time.time() or not conferido
             or not secrets.compare_digest(r['token'].encode(), token.encode())):
         raise ErroAtendimento('Proposta inválida, expirada ou não conferida. Analise novamente.')
@@ -121,7 +219,7 @@ def confirmar(c, usuario, cid, versao, token, conferido):
     numero = criar_pedido(c, atual['cliente'], [(pid,qtd) for pid,qtd,_,_ in r['itens']], usuario)
     c.execute('INSERT INTO assistente_confirmacoes(token,pedido_id) VALUES (?,?)', (r['token'],numero))
     estado['carrinho'] = []
-    estado['historico'] = (estado['historico'] + [dict(role='assistente', texto=f'Pedido #{numero} reservado pelo funcionário.')])[-20:]
+    estado['historico'] = (estado['historico'] + [dict(role='sistema' if atual['modo'] == 'humano' else 'assistente', texto=f'Pedido #{numero} reservado pelo funcionário.')])[-20:]
     cur = c.execute('''UPDATE atendimentos SET versao=versao+1, estado=?, proposta=NULL, atualizado_em=?
         WHERE id=? AND usuario=? AND versao=?''', (serializar(estado), agora(), cid, usuario, versao))
     if cur.rowcount != 1:

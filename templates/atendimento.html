@@ -4,6 +4,13 @@
 {% block conteudo %}
 <div class="cabecalho"><div><h1>Central de Atendimento</h1><p class="sub">Conversas locais independentes · Ollama / Qwen3 4B</p></div></div>
 <p class="sub">Ambiente de teste: use identificações fictícias. O WhatsApp ainda não está conectado.</p>
+{% set modos = {'ia':'IA atendendo', 'aguardando':'Aguardando funcionário', 'humano':'Atendimento humano'} %}
+{% macro dados_acao(acao) %}
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="cid" value="{{ atual.id }}">
+    <input type="hidden" name="versao" value="{{ atual.versao }}">
+    <input type="hidden" name="acao" value="{{ acao }}">
+{% endmacro %}
 <div class="central-layout">
     <aside class="painel bloco central-lista">
         <h2>Meus atendimentos</h2>
@@ -25,6 +32,7 @@
             {% for a in atendimentos %}
             <a class="central-conversa" href="{{ url_for('atendimento', cid=a.id, busca=busca) }}" {% if atual and atual.id == a.id %}aria-current="page"{% endif %}>
                 <strong>{{ a.cliente }}</strong><span class="sub central-resumo">{{ a.ultimo }}</span>
+                <span class="central-status modo-{{ a.modo }}">{{ modos[a.modo] }}</span>
                 <small class="sub">{{ a.atualizado_em|data_br }} · {{ a.itens }} item(ns)</small>
             </a>
             {% else %}<p class="sub">Nenhum atendimento encontrado.</p>{% endfor %}
@@ -32,12 +40,25 @@
     </aside>
     {% if atual %}
     <section class="painel bloco ia-chat central-chat">
-        <div class="ia-head"><h2>{{ atual.cliente }}</h2><span class="central-status">IA local</span></div>
-        <p class="sub">Simule mensagens deste cliente.</p>
+        <div class="ia-head"><h2>{{ atual.cliente }}</h2><span class="central-status modo-{{ atual.modo }}">{{ modos[atual.modo] }}</span></div>
+        <p class="sub">{% if atual.modo == 'ia' %}Simule mensagens deste cliente. A IA está respondendo.{% elif atual.modo == 'aguardando' %}O cliente solicitou um funcionário. A IA está pausada.{% else %}Você está atendendo. A IA está pausada.{% endif %}</p>
+        <div class="central-acoes">
+            {% if atual.modo != 'humano' %}
+            <form method="post" action="{{ url_for('atendimento') }}">
+                {{ dados_acao('assumir') }}
+                <button class="btn {{ 'btn-fantasma' if atual.modo == 'ia' else '' }}" type="submit">Assumir atendimento</button>
+            </form>
+            {% else %}
+            <form method="post" action="{{ url_for('atendimento') }}">
+                {{ dados_acao('devolver_ia') }}
+                <button class="btn btn-fantasma" type="submit">Devolver à IA</button>
+            </form>
+            {% endif %}
+        </div>
         <div class="ia-mensagens" id="mensagens" role="log" aria-label="Conversa selecionada">
             <div class="ia-balao ia-assistente"><small>Assistente</small><p>Olá! Qual peça ou acessório você procura?</p></div>
             {% for m in atual.estado.historico %}
-            <div class="ia-balao {{ 'ia-cliente' if m.role == 'cliente' else 'ia-assistente' }}"><small>{{ 'Cliente' if m.role == 'cliente' else 'Assistente' }}</small><p>{{ m.texto }}</p></div>
+            <div class="ia-balao {{ 'ia-cliente' if m.role == 'cliente' else 'central-sistema' if m.role == 'sistema' else 'central-funcionario' if m.role == 'funcionario' else 'ia-assistente' }}"><small>{{ {'cliente':'Cliente', 'assistente':'Assistente IA', 'funcionario':'Funcionário', 'sistema':'Sistema'}.get(m.role, 'Mensagem') }}</small><p>{{ m.texto }}</p></div>
             {% endfor %}
         </div>
         <form method="post" action="{{ url_for('atendimento') }}" id="analise">
@@ -48,8 +69,16 @@
             <label for="mensagem">Mensagem do cliente</label>
             <textarea id="mensagem" name="mensagem" rows="3" maxlength="1000" required placeholder="Ex.: Tem capacete LS2?"></textarea>
             <button class="btn" type="submit">Enviar mensagem</button>
-            <p class="sub" id="espera" role="status" hidden>Consultando a IA local...</p>
+            <p class="sub" id="espera" role="status" hidden>{{ 'Consultando a IA local...' if atual.modo == 'ia' else 'Salvando mensagem...' }}</p>
         </form>
+        {% if atual.modo == 'humano' %}
+        <form method="post" action="{{ url_for('atendimento') }}" id="resposta-humana" class="central-resposta">
+            {{ dados_acao('responder_humano') }}
+            <label for="resposta">Sua resposta ao cliente</label>
+            <textarea id="resposta" name="mensagem" rows="3" maxlength="1000" required placeholder="Digite sua resposta..."></textarea>
+            <button class="btn" type="submit">Enviar resposta</button>
+        </form>
+        {% endif %}
     </section>
     <section class="painel bloco ia-carrinho central-carrinho">
         <h2>Carrinho</h2><p class="sub">Rascunho de {{ atual.cliente }}. A reserva depende do funcionário.</p>
@@ -70,7 +99,16 @@
             <button class="btn" type="submit">Confirmar e reservar pedido</button>
             <p class="sub">Proposta válida por 10 minutos. O ERP revalida os dados antes de reservar.</p>
         </form>
-        {% elif linhas %}<p class="sub">Envie uma nova mensagem para revisar o pedido antes de confirmar.</p>{% endif %}
+        {% elif linhas %}
+            {% if atual.modo == 'humano' %}
+            <form method="post" action="{{ url_for('atendimento') }}">
+                {{ dados_acao('revisar_carrinho') }}
+                <button type="submit" class="btn btn-fantasma">Revisar carrinho</button>
+            </form>
+            <p class="sub">Revise os valores e confirme a aceitação do cliente. Para alterar itens do carrinho, devolva o atendimento à IA.</p>
+            {% elif atual.modo == 'aguardando' %}<p class="sub">Assuma o atendimento para revisar o carrinho.</p>
+            {% else %}<p class="sub">Envie uma nova mensagem para revisar o pedido antes de confirmar.</p>{% endif %}
+        {% endif %}
         <p><a href="{{ url_for('pedidos') }}">Ver pedidos reservados</a></p>
     </section>
     {% else %}
