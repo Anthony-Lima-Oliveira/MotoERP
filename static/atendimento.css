@@ -13,3 +13,15 @@
 .central-carrinho h3 {font-size:15px}
 @media(max-width:900px){.central-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.central-lista{grid-column:1/-1}.central-conversas{max-height:230px}.central-vazio{grid-column:1/-1}}
 @media(max-width:620px){.central-layout{grid-template-columns:minmax(0,1fr)}.central-chat .ia-mensagens{max-height:340px}}
+
+/* Atendimento humano: estados e autoria das mensagens. */
+.central-status{align-self:flex-start;white-space:normal}
+.central-status.modo-aguardando{color:#f2bc60;border-color:#8a652b;background:#33291b}
+.central-status.modo-humano{color:#8cbcff;border-color:#3e6597;background:#20334b}
+.central-acoes{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.central-acoes form{margin:0;max-width:100%}
+.central-acoes .btn{white-space:normal}
+.central-sistema{align-self:center;max-width:100%;text-align:center;background:transparent;border-style:dashed;font-size:13px;color:var(--apagado)}
+.central-funcionario{background:#233b35;border-color:#385e50;color:var(--texto)}
+.central-funcionario small{color:#a6dfc2}
+.central-resposta{margin-top:16px;padding-top:16px;border-top:1px solid var(--linha)}
