@@ -18,7 +18,7 @@
 {% set acoes = {'separando':'Iniciar separação','pronto':'Confirmar separação','finalizado':'Finalizar venda e dar baixa','cancelado':'Cancelar reserva'} %}
 <section class="painel bloco"><h2>Últimos pedidos</h2>
 {% for p in pedidos %}
-<div class="painel bloco"><h3>#{{ p[0] }} — {{ p[1] }}</h3><p>{{ nomes[p[2]] }} · {{ p[3]|data_br }} · {{ p[4] }}</p>
+<div class="painel bloco pedido-notificado" id="pedido-{{ p[0] }}"><h3>#{{ p[0] }} — {{ p[1] }}</h3><p>{{ nomes[p[2]] }} · {{ p[3]|data_br }} · {{ p[4] }}</p>
 <ul>{% for nome, quantidade, preco_centavos in itens[p[0]] %}<li>{{ nome }} — {{ quantidade }} un. × {{ (preco_centavos/100)|real }}</li>{% endfor %}</ul>
 {% set total = namespace(valor=0) %}{% for nome, quantidade, preco_centavos in itens[p[0]] %}{% set total.valor = total.valor+quantidade*preco_centavos %}{% endfor %}
 <p><strong>Total: {{ (total.valor/100)|real }}</strong></p>
