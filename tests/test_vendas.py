@@ -197,7 +197,7 @@ class VendasTest(unittest.TestCase):
         client=app.test_client()
         self.assertEqual(client.get('/vendas').status_code,302)
         with client.session_transaction() as sess:
-            sess.update(user='admin',tipo='admin',csrf='teste-csrf')
+            sess.update(user='admin',tipo='admin',csrf='teste-csrf',instancia_login=app.config['INSTANCIA_LOGIN'])
         dados={'produto_id':'a','quantidade':'2','preco_visto':'3500','venda_token':'h'*32,'csrf':'errado'}
         client.post('/vendas',data=dados);self.assertEqual(self.estoque(),10)
         dados['csrf']='teste-csrf'

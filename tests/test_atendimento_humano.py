@@ -183,7 +183,7 @@ class AtendimentoHumanoTest(unittest.TestCase):
             app = importlib.import_module('app').app
         app.config['TESTING'] = True
         client = app.test_client()
-        with client.session_transaction() as sess: sess.update(user='admin',tipo='admin',csrf='teste-csrf')
+        with client.session_transaction() as sess: sess.update(user='admin',tipo='admin',csrf='teste-csrf',instancia_login=app.config['INSTANCIA_LOGIN'])
         def post(acao, csrf='teste-csrf', **dados):
             return client.post('/atendimento',data=dict(acao=acao,csrf=csrf,cid=self.cid,versao=self.ler()['versao'],**dados))
         with patch('app.responder') as modelo:

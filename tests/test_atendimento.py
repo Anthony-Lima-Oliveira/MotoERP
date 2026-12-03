@@ -163,7 +163,7 @@ class AtendimentoTest(unittest.TestCase):
         app.config['TESTING'] = True
         client = app.test_client()
         self.assertEqual(client.get('/atendimento').status_code,302)
-        with client.session_transaction() as sess: sess.update(user='admin',tipo='admin',csrf='teste-csrf')
+        with client.session_transaction() as sess: sess.update(user='admin',tipo='admin',csrf='teste-csrf',instancia_login=app.config['INSTANCIA_LOGIN'])
         self.assertEqual(client.get('/atendimento').status_code,200)
         client.post('/atendimento',data={'acao':'criar','cliente':'Rejeitado','csrf':'errado'})
         self.assertEqual(len(central.listar(self.db.cursor(),'admin')),2)
