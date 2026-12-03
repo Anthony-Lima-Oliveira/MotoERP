@@ -139,7 +139,7 @@ class NotificacaoTest(unittest.TestCase):
         n = self.pedido()
         client = app.test_client()
         self.assertEqual(client.get('/api/notificacoes').status_code,401)
-        with client.session_transaction() as sess: sess.update(user='admin',tipo='admin',csrf='teste-csrf')
+        with client.session_transaction() as sess: sess.update(user='admin',tipo='admin',csrf='teste-csrf',instancia_login=app.config['INSTANCIA_LOGIN'])
         r = client.get('/api/notificacoes')
         self.assertEqual(r.json['nao_lidas'],1)
         self.assertEqual(r.headers['Cache-Control'],'no-store')

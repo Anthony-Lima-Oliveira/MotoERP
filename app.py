@@ -23,6 +23,10 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    # O servidor local usa um processo. Cada execução recebe um identificador
+    # novo para invalidar logins anteriores sem trocar a chave persistente.
+    # Um futuro servidor com vários workers precisará compartilhar esse estado.
+    INSTANCIA_LOGIN=secrets.token_urlsafe(32),
 )
 
 criar_tabelas()
@@ -54,6 +58,15 @@ def csrf_token():
 
 
 app.jinja_env.globals["csrf_token"] = csrf_token
+
+
+@app.before_request
+def validar_sessao_da_execucao():
+    """Um login só vale na execução em que a senha foi conferida."""
+    if "user" in session and session.get("instancia_login") != app.config["INSTANCIA_LOGIN"]:
+        session.clear()
+    # As proteções das rotas e do CSRF continuam tratando a requisição sem login.
+    return None
 
 
 @app.before_request
@@ -253,6 +266,9 @@ def avisar_se_preco_abaixo_do_custo(dados):
 # ---------------- LOGIN ----------------
 @app.route("/", methods=["GET", "POST"])
 def login():
+    if "user" in session:
+        return redirect("/home")
+
     erro = None
 
     if request.method == "POST":
@@ -274,6 +290,7 @@ def login():
             session.permanent = True
             session["user"] = user
             session["tipo"] = tipo
+            session["instancia_login"] = app.config["INSTANCIA_LOGIN"]
             return redirect("/home")
 
         erro = "Usuário ou senha incorretos."
