@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block titulo %}Pedidos | MotoERP{% endblock %}
 {% block conteudo %}
-<div class="cabecalho"><div><h1>Pedidos</h1><p class="sub">Reserve, separe e finalize mercadorias.</p></div></div>
+<div class="cabecalho"><div><h1>Pedidos</h1><p class="sub">Reserve, separe e finalize mercadorias. Reservas não iniciadas vencem após 24 horas.</p></div></div>
 <section class="painel bloco">
 <h2>Novo pedido</h2>
 <form method="post" action="{{ url_for('pedidos') }}">
@@ -18,7 +18,8 @@
 {% set acoes = {'separando':'Iniciar separação','pronto':'Confirmar separação','finalizado':'Finalizar venda e dar baixa','cancelado':'Cancelar reserva'} %}
 <section class="painel bloco"><h2>Últimos pedidos</h2>
 {% for p in pedidos %}
-<div class="painel bloco pedido-notificado" id="pedido-{{ p[0] }}"><h3>#{{ p[0] }} — {{ p[1] }}</h3><p>{{ nomes[p[2]] }} · {{ p[3]|data_br }} · {{ p[4] }}</p>
+<div class="painel bloco pedido-notificado" id="pedido-{{ p[0] }}"><h3>#{{ p[0] }} — {{ p[1] }}</h3><p>{% if p[2] == 'cancelado' and p[5] == responsavel_expiracao %}Cancelado (reserva expirada){% else %}{{ nomes[p[2]] }}{% endif %} · {{ p[3]|data_br }} · {{ p[4] }}</p>
+{% if p[2] == 'cancelado' and p[5] == responsavel_expiracao %}<p class="sub">Cancelado automaticamente em {{ p[6]|data_br }} após 24 horas sem iniciar a separação.</p>{% endif %}
 <ul>{% for nome, quantidade, preco_centavos in itens[p[0]] %}<li>{{ nome }} — {{ quantidade }} un. × {{ (preco_centavos/100)|real }}</li>{% endfor %}</ul>
 {% set total = namespace(valor=0) %}{% for nome, quantidade, preco_centavos in itens[p[0]] %}{% set total.valor = total.valor+quantidade*preco_centavos %}{% endfor %}
 <p><strong>Total: {{ (total.valor/100)|real }}</strong></p>
