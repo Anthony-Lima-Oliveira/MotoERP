@@ -8,7 +8,7 @@ from models import notificacao
 import secrets
 import time
 from models.assistente import catalogo, interpretar, centavos, ErroAssistente
-from models.pedido import reservado, reservas_por_produto, criar_pedido, mudar_status, TRANSICOES
+from models.pedido import reservado, reservas_por_produto, criar_pedido, mudar_status, TRANSICOES, expirar_reservas, RESPONSAVEL_EXPIRACAO
 import sqlite3
 import unicodedata
 from database import criar_tabelas, conectar
@@ -66,6 +66,20 @@ def validar_sessao_da_execucao():
     if "user" in session and session.get("instancia_login") != app.config["INSTANCIA_LOGIN"]:
         session.clear()
     # As proteções das rotas e do CSRF continuam tratando a requisição sem login.
+    return None
+
+
+@app.before_request
+def expirar_reservas_ao_acessar():
+    # Revalida ao usar o ERP, inclusive depois de ele ficar desligado.
+    if 'user' not in session:
+        return None
+    conn = conectar()
+    try:
+        with conn:
+            expirar_reservas(conn.cursor())
+    finally:
+        conn.close()
     return None
 
 
@@ -784,9 +798,9 @@ def pedidos():
                 flash(str(erro) if not isinstance(erro, sqlite3.Error) else "Não foi possível gravar o pedido. Tente novamente.", "erro")
             return redirect(url_for("pedidos"))
         produtos = [(pid, nome, preco, qtd-reservado(c,pid)) for pid,nome,preco,qtd in c.execute("SELECT id,nome,preco,quantidade FROM produtos ORDER BY nome").fetchall()]
-        lista = c.execute("SELECT id,cliente,status,criado_em,criado_por FROM pedidos ORDER BY CASE WHEN status IN ('reservado','separando','pronto') THEN 0 ELSE 1 END, id DESC").fetchall()
+        lista = c.execute("SELECT id,cliente,status,criado_em,criado_por,atualizado_por,atualizado_em FROM pedidos ORDER BY CASE WHEN status IN ('reservado','separando','pronto') THEN 0 ELSE 1 END, id DESC").fetchall()
         itens = {p[0]: c.execute("SELECT nome,quantidade,preco_centavos FROM pedido_itens WHERE pedido_id=?", (p[0],)).fetchall() for p in lista}
-        return render_template("pedidos.html", produtos=produtos, pedidos=lista, itens=itens, transicoes=TRANSICOES, csrf=token)
+        return render_template("pedidos.html", produtos=produtos, pedidos=lista, itens=itens, transicoes=TRANSICOES, csrf=token, responsavel_expiracao=RESPONSAVEL_EXPIRACAO)
     finally:
         conn.close()
 

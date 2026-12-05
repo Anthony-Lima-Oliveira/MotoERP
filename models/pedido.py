@@ -1,7 +1,10 @@
 """Pedidos locais: todas as escritas devem ocorrer em BEGIN IMMEDIATE."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from models.venda import registrar_pedido_finalizado
+
+PRAZO_RESERVA_HORAS = 24
+RESPONSAVEL_EXPIRACAO = 'sistema:expiracao'
 
 ATIVOS = ('reservado', 'separando', 'pronto')
 TRANSICOES = {'reservado': ('separando', 'cancelado'), 'separando': ('pronto', 'cancelado'), 'pronto': ('finalizado', 'cancelado')}
@@ -19,6 +22,23 @@ def criar_tabelas_pedidos(c):
         preco_centavos INTEGER NOT NULL CHECK(preco_centavos >= 0),
         PRIMARY KEY(pedido_id, produto_id))''')
     c.execute('CREATE INDEX IF NOT EXISTS idx_pedido_produto ON pedido_itens(produto_id)')
+    c.execute('CREATE INDEX IF NOT EXISTS idx_pedido_expiracao ON pedidos(status, criado_em)')
+
+
+def expirar_reservas(c, agora=None):
+    """Cancela apenas reservas vencidas; o estoque fisico permanece igual.
+
+    Executar dentro de transacao do chamador. O WHERE revalida o status
+    na propria atualizacao, evitando cancelar pedidos ja em separacao.
+    """
+    agora = agora or datetime.now()
+    limite = (agora - timedelta(hours=PRAZO_RESERVA_HORAS)).strftime('%Y-%m-%d %H:%M')
+    if not c.execute("SELECT 1 FROM pedidos WHERE status='reservado' AND criado_em<=? LIMIT 1", (limite,)).fetchone():
+        return 0
+    c.execute("""UPDATE pedidos SET status='cancelado', atualizado_em=?, atualizado_por=?
+        WHERE status='reservado' AND criado_em<=?""",
+        (agora.strftime('%Y-%m-%d %H:%M'), RESPONSAVEL_EXPIRACAO, limite))
+    return c.rowcount
 
 
 def reservado(c, produto_id):
