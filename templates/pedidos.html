@@ -1,36 +1,158 @@
 {% extends "base.html" %}
 {% block titulo %}Pedidos | MotoERP{% endblock %}
+{% block estilos %}<link rel="stylesheet" href="{{ url_for('static', filename='pedidos.css') }}">{% endblock %}
+
+{% macro linha_item(produto_id='', quantidade='') %}
+<div class="pedido-item">
+    <label>Produto
+        <select name="produto_id" required>
+            <option value="">Selecione</option>
+            {% for p in produtos %}
+            <option value="{{ p[0] }}" data-nome="{{ p[1] }}" data-preco="{{ p[4] if p[4] is not none else '' }}" data-disponivel="{{ p[3] }}"
+                {% if p[0] == produto_id %}selected{% elif p[3] <= 0 %}disabled{% endif %}>{{ p[1] }} ({{ p[0] }}), {{ p[2] }}, {{ [p[3], 0]|max }} disp.</option>
+            {% else %}
+            <option disabled>Nenhum produto cadastrado</option>
+            {% endfor %}
+            {% if produto_id and produto_id not in (produtos|map(attribute=0)|list) %}
+            <option value="" selected>Produto {{ produto_id }} indisponível</option>
+            {% endif %}
+        </select>
+    </label>
+    <label>Quantidade
+        <input type="number" name="quantidade" min="1" max="1000000" step="1" value="{{ quantidade }}" inputmode="numeric" required>
+    </label>
+    <div class="pedido-item-subtotal" hidden><small>Subtotal</small><strong data-pedido-subtotal></strong></div>
+    <button type="button" class="btn btn-fantasma btn-pequeno" data-remover hidden>Remover<span class="sr-only"> item</span></button>
+    <p class="dica pedido-item-disponivel" data-pedido-disponivel hidden></p>
+</div>
+{% endmacro %}
+
 {% block conteudo %}
-<div class="cabecalho"><div><h1>Pedidos</h1><p class="sub">Reserve, separe e finalize mercadorias. Reservas não iniciadas vencem após 24 horas.</p></div></div>
-<section class="painel bloco">
-<h2>Novo pedido</h2>
-<form method="post" action="{{ url_for('pedidos') }}">
-<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="acao" value="criar">
-<label for="cliente">Cliente ou identificação</label><input id="cliente" name="cliente" maxlength="120" required>
-<div id="itens">
-<div class="form-produto pedido-item"><div class="span-2"><label>Produto<select name="produto_id" required><option value="">Selecione</option>{% for p in produtos %}<option value="{{ p[0] }}" {% if p[3] <= 0 %}disabled{% endif %}>{{ p[1] }} — {{ p[2]|real }} — {{ p[3] }} disp. ({{ p[0] }})</option>{% endfor %}</select></label></div><div><label>Quantidade<input type="number" name="quantidade" min="1" max="1000000" required></label></div><div><button type="button" class="btn btn-fantasma" data-remover>Remover</button></div></div>
-</div>
-<button type="button" class="btn btn-fantasma" id="adicionar">Adicionar item</button>
-<button type="submit" class="btn">Reservar pedido</button>
-</form>
-</section>
+{% set filtro = filtro|default('') %}
+{% set prazos = prazos|default({}) %}
+{% set prazo_horas = prazo_horas|default(24) %}
 {% set nomes = {'reservado':'Reservado','separando':'Em separação','pronto':'Pronto para retirada','finalizado':'Finalizado','cancelado':'Cancelado'} %}
+{% set estilos = {'reservado':'selo-alerta','separando':'selo-separando','pronto':'selo-ok','finalizado':'selo-finalizado','cancelado':'selo-erro'} %}
 {% set acoes = {'separando':'Iniciar separação','pronto':'Confirmar separação','finalizado':'Finalizar venda e dar baixa','cancelado':'Cancelar reserva'} %}
-<section class="painel bloco"><h2>Últimos pedidos</h2>
-{% for p in pedidos %}
-<div class="painel bloco pedido-notificado" id="pedido-{{ p[0] }}"><h3>#{{ p[0] }} — {{ p[1] }}</h3><p>{% if p[2] == 'cancelado' and p[5] == responsavel_expiracao %}Cancelado (reserva expirada){% else %}{{ nomes[p[2]] }}{% endif %} · {{ p[3]|data_br }} · {{ p[4] }}</p>
-{% if p[2] == 'cancelado' and p[5] == responsavel_expiracao %}<p class="sub">Cancelado automaticamente em {{ p[6]|data_br }} após 24 horas sem iniciar a separação.</p>{% endif %}
-<ul>{% for nome, quantidade, preco_centavos in itens[p[0]] %}<li>{{ nome }} — {{ quantidade }} un. × {{ (preco_centavos/100)|real }}</li>{% endfor %}</ul>
-{% set total = namespace(valor=0) %}{% for nome, quantidade, preco_centavos in itens[p[0]] %}{% set total.valor = total.valor+quantidade*preco_centavos %}{% endfor %}
-<p><strong>Total: {{ (total.valor/100)|real }}</strong></p>
-{% for acao in transicoes.get(p[2], ()) %}<form method="post" action="{{ url_for('pedidos') }}" style="display:inline-block"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="pedido_id" value="{{ p[0] }}"><button class="btn {% if acao == 'cancelado' %}btn-fantasma{% endif %}" name="acao" value="{{ acao }}">{{ acoes[acao] }}</button></form>{% endfor %}
-</div>
-{% else %}<p class="sub">Nenhum pedido registrado.</p>{% endfor %}
+{% set filtros = [('', 'Todos'), ('abertos', 'Em aberto'), ('reservado', 'Reservados'), ('separando', 'Em separação'), ('pronto', 'Prontos para retirada'), ('finalizado', 'Finalizados'), ('cancelado', 'Cancelados')] %}
+{% set titulo_lista = 'Pedidos em aberto' if filtro == 'abertos' else (nomes[filtro] if filtro else 'Fila de pedidos') %}
+{% set retorno = url_for('pedidos', status=filtro or none) %}
+<section class="pedidos-pagina" aria-labelledby="pedidos-titulo">
+    <header class="cabecalho">
+        <div>
+            <h1 id="pedidos-titulo">Pedidos</h1>
+            <p class="sub">Reservas não iniciadas vencem após {{ prazo_horas }} horas.</p>
+        </div>
+    </header>
+
+    <details class="pedidos-cadastro" id="novo-pedido"{% if erro_criacao %} open{% endif %}>
+        <summary class="btn">Novo pedido</summary>
+        <form method="post" action="{{ retorno }}" class="painel pedidos-form" data-pedido-criar aria-label="Novo pedido">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="acao" value="criar">
+            {% if erro_criacao %}
+            <p class="aviso aviso-erro" role="alert" tabindex="-1" data-pedido-erro>{{ erro_criacao }}</p>
+            {% endif %}
+            <div class="pedido-cliente">
+                <label for="cliente">Cliente ou identificação</label>
+                <input id="cliente" name="cliente" maxlength="120" value="{{ cliente|default('') }}" required>
+            </div>
+
+            <fieldset>
+                <legend>Itens do pedido</legend>
+                <div id="itens">
+                    {% for produto_id, quantidade in linhas_form|default([('', '')]) %}
+                    {{ linha_item(produto_id, quantidade) }}
+                    {% endfor %}
+                </div>
+                <template id="pedido-item-modelo">{{ linha_item() }}</template>
+                <button type="button" class="btn btn-fantasma btn-pequeno" id="adicionar" hidden>Adicionar item</button>
+                <p class="dica" data-pedido-limite role="status"></p>
+            </fieldset>
+
+            <div class="pedido-revisao">
+                <div data-pedido-revisao hidden>
+                    <small>Total estimado</small>
+                    <strong data-pedido-total aria-live="polite"></strong>
+                </div>
+                <button type="submit" class="btn">Reservar pedido</button>
+                <p id="pedido-aviso-saldo" class="dica erro" role="status"></p>
+            </div>
+        </form>
+    </details>
+
+    <section id="lista-pedidos" class="pedidos-lista" aria-labelledby="pedidos-lista-titulo" tabindex="-1">
+        <h2 id="pedidos-lista-titulo">{{ titulo_lista }}</h2>
+        <nav class="pedidos-filtros" aria-label="Filtrar pedidos por status">
+            {% for valor, rotulo in filtros %}
+            <a href="{{ url_for('pedidos', status=valor or none, _anchor='lista-pedidos') }}"{% if valor == filtro %} aria-current="page"{% endif %}>{{ rotulo }}</a>
+            {% endfor %}
+        </nav>
+
+        {% if pedidos %}
+        <ul class="pedidos-fila" role="list">
+            {% for p in pedidos %}
+            {% set expirado = p[2] == 'cancelado' and p[5] == responsavel_expiracao %}
+            {% set total = namespace(valor=0) %}
+            {% for nome, quantidade, preco_centavos in itens[p[0]] %}
+                {% set total.valor = total.valor + quantidade * preco_centavos %}
+            {% endfor %}
+            <li>
+                <article class="pedido-notificado pedidos-registro" id="pedido-{{ p[0] }}" aria-labelledby="pedido-titulo-{{ p[0] }}" tabindex="-1">
+                    <div class="pedidos-identificacao">
+                        <h3 id="pedido-titulo-{{ p[0] }}">#{{ p[0] }} {{ p[1] }}</h3>
+                        <p class="sub">{{ p[3]|data_br }}<br>Registrado por {{ p[4] }}</p>
+                    </div>
+                    <div class="pedidos-situacao">
+                        <span class="selo {{ estilos[p[2]] }}">{{ 'Cancelado (reserva expirada)' if expirado else nomes[p[2]] }}</span>
+                        {% if expirado %}
+                        <p class="dica">{% if p[6] %}Cancelado automaticamente em {{ p[6]|data_br }}{% else %}Cancelado automaticamente{% endif %} após {{ prazo_horas }} horas sem iniciar a separação.</p>
+                        {% elif p[0] in prazos %}
+                        <p class="dica">Vence em {{ prazos[p[0]]|data_br }}</p>
+                        {% endif %}
+                    </div>
+                    <div class="pedidos-valor"><small>Total</small><strong>{{ (total.valor/100)|real }}</strong></div>
+
+                    <details class="pedidos-itens" data-pedido-detalhes>
+                        <summary>Itens do pedido <span aria-hidden="true">({{ itens[p[0]]|length }})</span><span class="sr-only"> #{{ p[0] }}</span></summary>
+                        <ul>
+                            {% for nome, quantidade, preco_centavos in itens[p[0]] %}
+                            <li><span>{{ nome }}</span><span>{{ quantidade }} un. × {{ (preco_centavos/100)|real }}</span></li>
+                            {% endfor %}
+                        </ul>
+                    </details>
+
+                    {% if transicoes.get(p[2]) %}
+                    <div class="pedidos-acoes" role="group" aria-label="Ações do pedido #{{ p[0] }}">
+                        {% for acao in transicoes[p[2]] %}
+                        {% if acao in ('finalizado', 'cancelado') %}
+                        <details class="pedido-confirmacao">
+                            <summary class="btn btn-pequeno {{ 'btn-perigo' if acao == 'cancelado' else 'btn-fantasma pedido-avancar' }}">{{ acoes[acao] }}</summary>
+                            <form method="post" action="{{ retorno }}">
+                                <input type="hidden" name="csrf" value="{{ csrf }}">
+                                <input type="hidden" name="pedido_id" value="{{ p[0] }}">
+                                <p class="dica">{{ 'O saldo reservado volta a ficar disponível.' if acao == 'cancelado' else 'A venda será registrada e o estoque receberá a baixa.' }}</p>
+                                <button type="submit" class="btn btn-pequeno {{ 'btn-perigo' if acao == 'cancelado' else 'btn-fantasma' }}" name="acao" value="{{ acao }}">{{ 'Confirmar cancelamento' if acao == 'cancelado' else 'Confirmar finalização' }}</button>
+                            </form>
+                        </details>
+                        {% else %}
+                        <form method="post" action="{{ retorno }}">
+                            <input type="hidden" name="csrf" value="{{ csrf }}">
+                            <input type="hidden" name="pedido_id" value="{{ p[0] }}">
+                            <button type="submit" class="btn btn-fantasma btn-pequeno pedido-avancar" name="acao" value="{{ acao }}">{{ acoes[acao] }}</button>
+                        </form>
+                        {% endif %}
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+                </article>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <div class="painel vazio">{{ 'Nenhum pedido neste filtro.' if filtro else 'Nenhum pedido registrado.' }}</div>
+        {% endif %}
+    </section>
 </section>
-<script>
-const itens = document.getElementById('itens');
-const modelo = itens.firstElementChild.cloneNode(true);
-document.getElementById('adicionar').addEventListener('click', () => {if(itens.children.length < 50) itens.appendChild(modelo.cloneNode(true));});
-itens.addEventListener('click', e => {if(e.target.matches('[data-remover]') && itens.children.length > 1) e.target.closest('.pedido-item').remove();});
-</script>
+<script src="{{ url_for('static', filename='pedidos.js') }}" defer></script>
 {% endblock %}

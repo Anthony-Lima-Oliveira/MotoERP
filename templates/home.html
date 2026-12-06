@@ -1,52 +1,117 @@
 {% extends "base.html" %}
-
 {% block titulo %}Início | MotoERP{% endblock %}
+{% block estilos %}<link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">{% endblock %}
 
 {% block conteudo %}
-<div class="cabecalho">
-    <div>
-        <h1>Olá, {{ session['user'] }}</h1>
-        <p class="sub">Esta é a situação do estoque da sua loja agora.</p>
+{% set periodos = [('hoje', 'Hoje'), ('semana', 'Esta semana'), ('mes', 'Este mês')] %}
+{% set situacoes = [('reservado', 'Reservados'), ('separando', 'Em separação'), ('pronto', 'Prontos para retirada')] %}
+{% set fila_total = pedidos_abertos.values()|sum %}
+{% set fila_url = url_for('pedidos', status='abertos', _anchor='lista-pedidos') %}
+<div class="dashboard">
+    <header class="cabecalho dashboard-cabecalho">
+        <div>
+            <h1>Visão geral</h1>
+            <p class="sub">Olá, {{ session['user'] }}. Acompanhe a operação da loja.</p>
+        </div>
+        <a class="btn" href="{{ url_for('vendas', periodo=periodo, _anchor='nova-venda') }}">Nova venda</a>
+    </header>
+
+    <section class="dashboard-indicadores" aria-label="Indicadores da operação">
+        <a class="dashboard-indicador" href="{{ url_for('vendas', periodo=periodo) }}">
+            <span>Faturamento</span>
+            <strong>{{ faturamento_total|centavos_real }}</strong>
+            <small>{{ dict(periodos)[periodo] }}, {{ vendas_total }} {{ 'venda' if vendas_total == 1 else 'vendas' }}</small>
+        </a>
+        <a class="dashboard-indicador" href="{{ url_for('produtos', baixo='1') }}">
+            <span>Estoque baixo</span>
+            <strong{% if qtd_baixo %} class="dashboard-alerta"{% endif %}>{{ qtd_baixo }}</strong>
+            <small>{{ 'produto para repor' if qtd_baixo == 1 else 'produtos para repor' }}</small>
+        </a>
+        <a class="dashboard-indicador" href="{{ fila_url }}">
+            <span>Pedidos em aberto</span>
+            <strong>{{ fila_total }}</strong>
+            <small>Da reserva à retirada</small>
+        </a>
+    </section>
+
+    <div class="dashboard-grade">
+        <section class="painel dashboard-vendas" aria-labelledby="dashboard-vendas-titulo">
+            <header class="dashboard-secao">
+                <div>
+                    <h2 id="dashboard-vendas-titulo">Faturamento diário</h2>
+                    <p class="sub">{{ dias[0][0].strftime('%d/%m/%Y') }}{% if dias|length > 1 %} a {{ dias[-1][0].strftime('%d/%m/%Y') }}{% endif %}</p>
+                </div>
+                <nav class="dashboard-periodos" aria-label="Período do painel">
+                    {% for valor, nome in periodos %}
+                    <a href="{{ url_for('home', periodo=valor) }}"{% if valor == periodo %} aria-current="page"{% endif %}>{{ nome }}</a>
+                    {% endfor %}
+                </nav>
+            </header>
+            {% set pico = dias|map(attribute=1)|max %}
+            {% if dias|length > 1 and pico > 0 %}
+            {% macro leitura_dia(dia, total, vendas) -%}
+                {{ dia.strftime('%d/%m') }}: {{ total|centavos_real }}, {{ vendas }} {{ 'venda' if vendas == 1 else 'vendas' }}
+            {%- endmacro %}
+            <figure class="dashboard-figura" data-dashboard-grafico>
+                <figcaption class="dashboard-leitura" aria-live="polite" data-dashboard-leitura>{{ leitura_dia(*dias[-1]) }}</figcaption>
+                <div class="dashboard-plot">
+                    <div class="dashboard-eixo" aria-hidden="true"><span>{{ pico|centavos_real }}</span><span>{{ (pico // 2)|centavos_real }}</span><span>{{ 0|centavos_real }}</span></div>
+                    <div class="dashboard-rolagem">
+                        <div class="dashboard-grafico" style="--dias: {{ dias|length }}">
+                            <div class="dashboard-grade-linhas" aria-hidden="true"><span></span><span></span><span></span></div>
+                            {% for dia, total, vendas in dias %}
+                            {% set leitura = leitura_dia(dia, total, vendas) %}
+                            <button class="dashboard-dia" type="button" disabled aria-label="{{ leitura }}" title="{{ leitura }}" aria-pressed="{{ 'true' if loop.last else 'false' }}">
+                                <span class="dashboard-coluna" aria-hidden="true"><span style="--nivel: {{ (100 * total / pico)|round(3) }}%"></span></span>
+                                <span aria-hidden="true">{{ dia.strftime('%d/%m') }}</span>
+                            </button>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+            </figure>
+            {% elif vendas_total %}
+            <p class="dashboard-dia-unico"><strong>{{ faturamento_total|centavos_real }}</strong><span>{{ vendas_total }} {{ 'venda registrada' if vendas_total == 1 else 'vendas registradas' }}</span></p>
+            {% else %}
+            <p class="dashboard-dia-unico dashboard-sem-vendas">Nenhuma venda registrada neste período.</p>
+            {% endif %}
+            {% if vendas_total %}
+            <details class="dashboard-dados">
+                <summary>Ver dados por dia</summary>
+                <div class="dashboard-tabela">
+                    <table aria-label="Faturamento por dia">
+                        <thead><tr><th scope="col">Data</th><th scope="col" class="num">Vendas</th><th scope="col" class="num">Faturamento</th></tr></thead>
+                        <tbody>{% for dia, total, vendas in dias %}<tr><td data-label="Data">{{ dia.strftime('%d/%m') }}</td><td class="num" data-label="Vendas">{{ vendas }}</td><td class="num" data-label="Faturamento">{{ total|centavos_real }}</td></tr>{% endfor %}</tbody>
+                    </table>
+                </div>
+            </details>
+            {% endif %}
+        </section>
+
+        <section class="painel dashboard-fila" aria-labelledby="dashboard-fila-titulo">
+            <header class="dashboard-secao"><h2 id="dashboard-fila-titulo">Fila de pedidos</h2><a href="{{ fila_url }}">Abrir fila</a></header>
+            {% if not fila_total %}<p class="sub">Nenhum pedido em aberto.</p>{% endif %}
+            <ul>
+                {% for status, nome in situacoes %}
+                {% set qtd = pedidos_abertos[status] %}
+                <li><a class="dashboard-fila-link" href="{{ url_for('pedidos', status=status, _anchor='lista-pedidos') }}">
+                    <span>{{ nome }}</span><strong>{{ qtd }}</strong>
+                    <span class="dashboard-trilho" aria-hidden="true"><span style="--nivel: {{ (100 * qtd / fila_total)|round(3) if fila_total else 0 }}%"></span></span>
+                </a></li>
+                {% endfor %}
+            </ul>
+        </section>
     </div>
-</div>
 
-<section class="painel resumo" aria-label="Resumo do estoque">
-    <dl>
-        <div>
-            <dt>Itens em estoque</dt>
-            <dd>{{ total_itens }}</dd>
-            <dd class="detalhe">em {{ qtd_produtos }} produtos</dd>
-        </div>
-        <div>
-            <dt>Valor em estoque</dt>
-            <dd>{{ valor_total|real }}</dd>
-        </div>
-        <div>
-            <dt>Estoque baixo</dt>
-            <dd class="{{ 'alerta' if qtd_baixo else '' }}">{{ qtd_baixo }}</dd>
-            <dd class="detalhe">{{ 'produtos precisam de reposição' if qtd_baixo != 1 else 'produto precisa de reposição' }}</dd>
-        </div>
-    </dl>
-</section>
-
-<nav class="atalhos" aria-label="Atalhos">
-    <a class="atalho atalho-destaque" href="/movimentar">
-        <span class="icone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-3-3"/><path d="M20 16H5l3 3"/></svg></span>
-        <span><strong>Movimentar</strong><small>Registrar entrada ou saída</small></span>
-    </a>
-    <a class="atalho" href="/produtos">
-        <span class="icone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg></span>
-        <span><strong>Estoque</strong><small>Produtos e preços</small></span>
-    </a>
-    <a class="atalho" href="/historico">
-        <span class="icone"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
-        <span><strong>Histórico</strong><small>Tudo que entrou e saiu</small></span>
-    </a>
-    <a class="atalho" href="/relatorio_estoque">
-        <span class="icone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V4"/><path d="M4 20h16"/><path d="M8 16v-5"/><path d="M12 16V8"/><path d="M16 16v-3"/></svg></span>
-        <span><strong>Relatório</strong><small>Valor de cada produto</small></span>
-    </a>
-</nav>
+    <section class="dashboard-estoque painel" aria-labelledby="dashboard-estoque-titulo">
+        <div><h2 id="dashboard-estoque-titulo">Estoque</h2><p class="sub">{{ total_itens }} {{ 'unidade' if total_itens == 1 else 'unidades' }} em {{ qtd_produtos }} {{ 'produto' if qtd_produtos == 1 else 'produtos' }}</p></div>
+        <strong>{{ valor_total|real }} <small>em estoque</small></strong>
+        <nav aria-label="Atalhos de estoque">
+            <a class="btn btn-fantasma btn-pequeno" href="{{ url_for('produtos') }}">Consultar estoque</a>
+            <a class="btn btn-fantasma btn-pequeno" href="{{ url_for('movimentar') }}">Movimentar</a>
+            <a class="btn btn-fantasma btn-pequeno" href="{{ url_for('relatorio_estoque') }}">Relatório</a>
+        </nav>
+    </section>
 
 <section>
     <div class="titulo-secao">
@@ -86,4 +151,6 @@
     </div>
     {% endif %}
 </section>
+</div>
+<script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
 {% endblock %}

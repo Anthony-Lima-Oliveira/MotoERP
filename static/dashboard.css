@@ -1,0 +1,144 @@
+/* Hallmark · v2.0.0 · shape: app screen · theme: MotoERP · assinatura: faturamento e fila de balcão */
+/* Critique: o período comanda o faturamento, enquanto a fila e o estoque mostram o estado atual. */
+
+.dashboard { display: grid; gap: 24px; font-variant-numeric: tabular-nums; }
+.dashboard-cabecalho { margin: 0; }
+.dashboard-indicadores, .dashboard-grade { display: grid; gap: 16px; min-width: 0; }
+.dashboard-indicadores { grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(0, 1fr)); }
+.dashboard-grade { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; }
+
+.dashboard-indicador {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+    padding: 16px 20px;
+    border: 1px solid var(--linha);
+    border-radius: var(--raio);
+    background: var(--garagem);
+    color: var(--texto);
+    text-decoration: none;
+    transition: background-color var(--dur-micro), border-color var(--dur-micro);
+}
+
+.dashboard-indicador:first-child { background: var(--selecao); }
+.dashboard-indicador:hover, .dashboard-indicador:focus-visible { background: var(--chassi); border-color: var(--azul-claro); }
+.dashboard-indicador :is(span, small) { color: var(--apagado); }
+.dashboard-indicador span { font-weight: 650; }
+.dashboard-indicador strong { font-size: 30px; line-height: 1.15; overflow-wrap: anywhere; }
+.dashboard-indicador .dashboard-alerta { color: var(--alerta); }
+
+.dashboard-secao, .dashboard-estoque {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.dashboard h2 { margin: 0; text-wrap: balance; }
+.dashboard-secao .sub { margin-top: 4px; font-size: 14px; }
+
+.dashboard-periodos { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.dashboard-periodos a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding-inline: 8px;
+    border-radius: var(--raio-controle);
+    color: var(--apagado);
+    font-size: 14px;
+    text-decoration: none;
+}
+
+.dashboard-periodos a:hover { color: var(--texto); background: var(--campo); }
+.dashboard-periodos a[aria-current] { color: var(--texto); background: var(--selecao); font-weight: 650; }
+.dashboard-figura { margin: 16px 0 0; }
+.dashboard-leitura { font-size: 14px; margin-bottom: 12px; font-weight: 650; }
+
+.dashboard-plot {
+    --altura-plot: 144px;
+    --altura-eixo: 28px;
+    display: grid;
+    grid-template-columns: minmax(48px, max-content) minmax(0, 1fr);
+    gap: 8px;
+}
+
+.dashboard-eixo {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    height: var(--altura-plot);
+    max-width: 92px;
+    text-align: right;
+    font-size: 12px;
+    color: var(--apagado);
+}
+
+.dashboard-eixo span { overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
+.dashboard-rolagem { overflow-x: auto; }
+.dashboard-grafico { position: relative; display: grid; grid-template-columns: repeat(var(--dias), minmax(44px, 1fr)); min-width: max(100%, calc(var(--dias) * 44px)); }
+
+.dashboard-grade-linhas {
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--altura-plot);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    pointer-events: none;
+}
+
+.dashboard-grade-linhas span { border-top: 1px solid var(--linha); }
+
+.dashboard-dia {
+    position: relative;
+    display: grid;
+    grid-template-rows: var(--altura-plot) var(--altura-eixo);
+    justify-items: center;
+    align-items: center;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    color: var(--apagado);
+    font-size: 12px;
+}
+
+.dashboard-dia:disabled { opacity: 1; cursor: default; }
+.dashboard-dia:not(:disabled):hover, .dashboard-dia[aria-pressed="true"] { background: var(--campo); color: var(--texto); }
+.dashboard-dia:focus-visible { outline-offset: -2px; }
+.dashboard-dia:not(:disabled):active { transform: none; }
+
+.dashboard-coluna { width: min(24px, 58%); height: 100%; display: grid; align-items: end; }
+.dashboard-coluna > span { height: var(--nivel); background: var(--azul); border-radius: 2px 2px 0 0; }
+.dashboard-dia[aria-pressed="true"] .dashboard-coluna > span { background: var(--azul-claro); }
+
+.dashboard-dia-unico { display: grid; gap: 4px; padding-block: 24px; margin: 0; }
+.dashboard-dia-unico strong { font-size: 30px; overflow-wrap: anywhere; }
+.dashboard-dia-unico span, .dashboard-sem-vendas { color: var(--apagado); }
+.dashboard-dados { margin-top: 12px; border-top: 1px solid var(--linha); }
+.dashboard-dados summary { padding-block: 12px; cursor: pointer; color: var(--azul-claro); }
+.dashboard-tabela { overflow-x: auto; }
+.dashboard-tabela table { min-width: 0; }
+
+.dashboard-fila ul { list-style: none; padding: 0; margin: 12px 0 0; }
+.dashboard-fila li { border-top: 1px solid var(--linha); }
+.dashboard-fila-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding-block: 12px; color: var(--texto); text-decoration: none; }
+.dashboard-fila-link:hover > span:first-child { text-decoration: underline; }
+.dashboard-trilho { grid-column: 1 / -1; height: 8px; background: var(--campo); border-radius: 4px; }
+.dashboard-trilho > span { display: block; width: var(--nivel); height: 100%; background: var(--azul-claro); border-radius: inherit; }
+.dashboard-estoque > strong { font-size: 22px; overflow-wrap: anywhere; }
+.dashboard-estoque small { display: block; color: var(--apagado); font-size: 14px; font-weight: 400; }
+.dashboard-estoque nav { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 1100px) { .dashboard-grade { grid-template-columns: minmax(0, 1fr); } }
+
+@media (max-width: 640px) {
+    .dashboard { gap: 16px; }
+    .dashboard-indicadores { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .dashboard-indicador { padding: 12px; }
+    .dashboard-indicador:first-child { grid-column: 1 / -1; }
+    .dashboard-indicador strong { font-size: 24px; }
+    .dashboard-plot { --altura-plot: 112px; }
+}

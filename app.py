@@ -8,14 +8,14 @@ from models import notificacao
 import secrets
 import time
 from models.assistente import catalogo, interpretar, centavos, ErroAssistente
-from models.pedido import reservado, reservas_por_produto, criar_pedido, mudar_status, TRANSICOES, expirar_reservas, RESPONSAVEL_EXPIRACAO
+from models.pedido import ATIVOS, reservado, reservas_por_produto, criar_pedido, mudar_status, TRANSICOES, expirar_reservas, RESPONSAVEL_EXPIRACAO, PRAZO_RESERVA_HORAS
 import sqlite3
 import unicodedata
 from database import criar_tabelas, conectar
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import os
 import seguranca
-from models.venda import em_centavos, registrar_balcao, consultar_vendas, intervalo_periodo
+from models.venda import em_centavos, registrar_balcao, consultar_vendas, faturamento_diario, intervalo_periodo
 
 app = Flask(__name__)
 app.secret_key = seguranca.chave_secreta()
@@ -315,28 +315,40 @@ def login():
 @app.route("/home")
 @login_required
 def home():
+    periodo = request.args.get("periodo", "semana")
+    if periodo not in ("hoje", "semana", "mes"):
+        periodo = "semana"
+    hoje = datetime.now().date()
+    inicio, fim = intervalo_periodo(periodo, hoje)
+
     conn = conectar()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("BEGIN")
+        qtd_produtos, total_itens, valor_total, qtd_baixo = cursor.execute("""
+            SELECT COUNT(*), COALESCE(SUM(quantidade), 0), COALESCE(SUM(preco * quantidade), 0),
+                COUNT(CASE WHEN quantidade <= estoque_minimo THEN 1 END)
+            FROM produtos
+        """).fetchone()
+        recentes = cursor.execute("""
+            SELECT m.data, m.produto_id, p.nome, m.tipo, m.quantidade
+            FROM movimentacoes m
+            LEFT JOIN produtos p ON p.id = m.produto_id
+            ORDER BY m.id DESC
+            LIMIT 5
+        """).fetchall()
+        por_dia = faturamento_diario(cursor, inicio, fim)
+        estados = dict(cursor.execute("SELECT status, COUNT(*) FROM pedidos GROUP BY status"))
+    finally:
+        conn.close()
 
-    cursor.execute("""
-        SELECT COUNT(*), COALESCE(SUM(quantidade), 0), COALESCE(SUM(preco * quantidade), 0)
-        FROM produtos
-    """)
-    qtd_produtos, total_itens, valor_total = cursor.fetchone()
-
-    cursor.execute("SELECT COUNT(*) FROM produtos WHERE quantidade <= estoque_minimo")
-    qtd_baixo = cursor.fetchone()[0]
-
-    cursor.execute("""
-        SELECT m.data, m.produto_id, p.nome, m.tipo, m.quantidade
-        FROM movimentacoes m
-        LEFT JOIN produtos p ON p.id = m.produto_id
-        ORDER BY m.id DESC
-        LIMIT 5
-    """)
-    recentes = cursor.fetchall()
-
-    conn.close()
+    primeiro = date.fromisoformat(inicio)
+    ultimo = max(hoje, date.fromisoformat(max(por_dia, default=inicio)))
+    dias = []
+    for deslocamento in range((ultimo - primeiro).days + 1):
+        dia = primeiro + timedelta(days=deslocamento)
+        faturamento, vendas = por_dia.get(dia.isoformat(), (0, 0))
+        dias.append((dia, faturamento, vendas))
 
     return render_template(
         "home.html",
@@ -344,7 +356,12 @@ def home():
         total_itens=total_itens,
         valor_total=valor_total,
         qtd_baixo=qtd_baixo,
-        recentes=recentes
+        recentes=recentes,
+        periodo=periodo,
+        dias=dias,
+        faturamento_total=sum(valor for _, valor, _ in dias),
+        vendas_total=sum(quantidade for _, _, quantidade in dias),
+        pedidos_abertos={status: estados.get(status, 0) for status in ATIVOS},
     )
 
 
@@ -772,35 +789,89 @@ def notificacoes_ler(pedido_id):
 @login_required
 def pedidos():
     token = session.setdefault("pedido_csrf", secrets.token_urlsafe(32))
+    filtro = request.args.get("status", "")
+    if filtro == "abertos":
+        estados = ATIVOS
+    elif filtro in (*ATIVOS, "finalizado", "cancelado"):
+        estados = (filtro,)
+    else:
+        filtro, estados = "", ()
+    cliente = ""
+    linhas_form = [("", "")]
+    erro_criacao = ""
+    resposta = 200
     conn = conectar()
     try:
         c = conn.cursor()
         if request.method == "POST":
             if not secrets.compare_digest(token.encode(), request.form.get("csrf", "").encode()):
                 return "Requisição inválida", 403
+            acao = request.form.get("acao", "")
+            criando = acao == "criar"
             try:
                 c.execute("BEGIN IMMEDIATE")
-                if request.form.get("acao") == "criar":
+                if criando:
+                    cliente = request.form.get("cliente", "")
                     ids = request.form.getlist("produto_id")
-                    qs = request.form.getlist("quantidade")
-                    if len(ids) != len(qs):
+                    quantidades = request.form.getlist("quantidade")
+                    linhas_form = list(zip(ids[:50], quantidades[:50])) or linhas_form
+                    if len(ids) != len(quantidades):
                         raise ValueError("Itens inválidos.")
-                    itens = [(pid, int(q)) for pid,q in zip(ids,qs) if pid or q]
-                    numero = criar_pedido(c, request.form.get("cliente", ""), itens, session["user"])
+                    try:
+                        itens = [(pid, int(q)) for pid, q in zip(ids, quantidades) if pid or q]
+                    except ValueError:
+                        raise ValueError("Informe uma quantidade inteira para cada produto.") from None
+                    numero = criar_pedido(c, cliente, itens, session["user"])
+                    destino = "reservado"
                     mensagem = f"Pedido #{numero} reservado."
                 else:
-                    mudar_status(c, int(request.form.get("pedido_id", "")), request.form.get("acao", ""), session["user"], aplicar_movimentacao)
-                    mensagem = "Pedido atualizado."
+                    numero = int(request.form.get("pedido_id", ""))
+                    mudar_status(c, numero, acao, session["user"], aplicar_movimentacao)
+                    destino = acao
+                    mensagem = f"Pedido #{numero} atualizado."
                 conn.commit()
                 flash(mensagem, "ok")
+                filtro_retorno = filtro if destino in estados else None
+                return redirect(url_for("pedidos", status=filtro_retorno, _anchor=f"pedido-{numero}"))
             except (ValueError, ErroEstoque, sqlite3.Error) as erro:
                 conn.rollback()
-                flash(str(erro) if not isinstance(erro, sqlite3.Error) else "Não foi possível gravar o pedido. Tente novamente.", "erro")
-            return redirect(url_for("pedidos"))
-        produtos = [(pid, nome, preco, qtd-reservado(c,pid)) for pid,nome,preco,qtd in c.execute("SELECT id,nome,preco,quantidade FROM produtos ORDER BY nome").fetchall()]
-        lista = c.execute("SELECT id,cliente,status,criado_em,criado_por,atualizado_por,atualizado_em FROM pedidos ORDER BY CASE WHEN status IN ('reservado','separando','pronto') THEN 0 ELSE 1 END, id DESC").fetchall()
+                falha_sqlite = isinstance(erro, sqlite3.Error)
+                mensagem = "Não foi possível gravar o pedido. Tente novamente." if falha_sqlite else str(erro)
+                if not criando:
+                    flash(mensagem, "erro")
+                    return redirect(url_for("pedidos", status=filtro or None))
+                erro_criacao, resposta = mensagem, 503 if falha_sqlite else 422
+
+        c.execute("BEGIN")
+        saldos_reservados = reservas_por_produto(c)
+        produtos = []
+        for pid, nome, preco, qtd in c.execute("SELECT id,nome,preco,quantidade FROM produtos ORDER BY nome"):
+            try:
+                preco_centavos = em_centavos(preco)
+            except ValueError:
+                preco_centavos = None
+            preco_exibido = centavos_real(preco_centavos) if preco_centavos is not None else real(preco)
+            produtos.append((pid, nome, preco_exibido, qtd - saldos_reservados.get(pid, 0), preco_centavos))
+        consulta = "SELECT id,cliente,status,criado_em,criado_por,atualizado_por,atualizado_em FROM pedidos"
+        if estados:
+            consulta += " WHERE status IN (" + ",".join("?" for _ in estados) + ")"
+        consulta += " ORDER BY CASE WHEN status IN ('reservado','separando','pronto') THEN 0 ELSE 1 END, id DESC"
+        lista = c.execute(consulta, estados).fetchall()
         itens = {p[0]: c.execute("SELECT nome,quantidade,preco_centavos FROM pedido_itens WHERE pedido_id=?", (p[0],)).fetchall() for p in lista}
-        return render_template("pedidos.html", produtos=produtos, pedidos=lista, itens=itens, transicoes=TRANSICOES, csrf=token, responsavel_expiracao=RESPONSAVEL_EXPIRACAO)
+        prazos = {}
+        for numero, _, status, criado_em, *_ in lista:
+            if status == "reservado":
+                try:
+                    prazo = datetime.strptime(criado_em, "%Y-%m-%d %H:%M") + timedelta(hours=PRAZO_RESERVA_HORAS)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                prazos[numero] = prazo.strftime("%Y-%m-%d %H:%M")
+        return render_template(
+            "pedidos.html", produtos=produtos, pedidos=lista, itens=itens, transicoes=TRANSICOES,
+            csrf=token, responsavel_expiracao=RESPONSAVEL_EXPIRACAO, filtro=filtro, prazos=prazos,
+            cliente=cliente, linhas_form=linhas_form, erro_criacao=erro_criacao,
+            prazo_horas=PRAZO_RESERVA_HORAS,
+        ), resposta
     finally:
         conn.close()
 

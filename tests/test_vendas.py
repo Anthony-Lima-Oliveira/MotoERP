@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from database import criar_tabelas, conectar
 from models.pedido import criar_pedido, mudar_status, reservado
-from models.venda import registrar_balcao, consultar_vendas, intervalo_periodo, em_centavos
+from models.venda import registrar_balcao, consultar_vendas, faturamento_diario, intervalo_periodo, em_centavos
 
 # Importar o app inicia o banco. Faça isso somente dentro de uma pasta de teste.
 # Em ambientes sem Flask, o fallback permite testar o modelo usando a função
@@ -158,6 +158,58 @@ class VendasTest(unittest.TestCase):
         criar_tabelas()
         self.assertEqual(self.resumo()[0]['quantidade'],0)
         self.assertEqual(self.estoque(),8)
+
+    def test_faturamento_diario_tem_periodo_inteiro_e_conta_vendas_com_varios_itens(self):
+        with self.db:
+            for horario, origem in [('2026-11-30 23:59', 'balcao'), ('2026-12-01 00:00', 'balcao'),
+                                    ('2026-12-02 10:00', 'pedido'), ('2027-01-01 00:00', 'balcao')]:
+                venda = self.db.execute("INSERT INTO vendas(origem,cliente,criado_em,criado_por) VALUES (?,'Cliente',?,'admin')", (origem, horario))
+                self.db.executemany("INSERT INTO venda_itens VALUES (?,?,?,?,?,?)", [
+                    (venda.lastrowid, 'a', 'Pastilha', 2, 3500, 2000),
+                    (venda.lastrowid, 'b', 'Capacete', 1, 50000, None),
+                ])
+            for _ in range(100):
+                venda = self.db.execute("INSERT INTO vendas(origem,cliente,criado_em,criado_por) VALUES ('balcao','Cliente','2026-12-01 12:00','admin')")
+                self.db.execute("INSERT INTO venda_itens VALUES (?,'a','Pastilha',1,3500,2000)", (venda.lastrowid,))
+
+        self.assertEqual(faturamento_diario(self.db.cursor(), '2026-12-01', '2027-01-01'), {
+            '2026-12-01': (407000, 101), '2026-12-02': (57000, 1),
+        })
+        self.assertEqual(faturamento_diario(self.db.cursor(), '2026-12-03', '2026-12-04'), {})
+
+    @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
+    def test_painel_operador_e_destinos_da_fila(self):
+        import importlib
+        from unittest.mock import patch
+        with patch.dict(os.environ, {'MOTOERP_SECRET_KEY': 'teste-local-nao-usar-em-producao'}), contextlib.redirect_stdout(io.StringIO()):
+            app = importlib.import_module('app').app
+        app.config['TESTING'] = True
+        client = app.test_client()
+        self.assertEqual(client.get('/home').status_code, 302)
+        self.venda([('a', 1, 3500)])
+        reservado_id = self.reserva(1)
+        separando_id = self.reserva(1)
+        self.status(separando_id, 'separando')
+        cancelado_id = self.reserva(1)
+        self.status(cancelado_id, 'cancelado')
+        with client.session_transaction() as sess:
+            sess.update(user='operador', tipo='operador', csrf='teste-csrf', instancia_login=app.config['INSTANCIA_LOGIN'])
+
+        html = client.get('/home?periodo=hoje').get_data(as_text=True)
+        self.assertIn('R$ 35,00', html)
+        self.assertIn('Hoje, 1 venda', html)
+        self.assertIn('/pedidos?status=abertos#lista-pedidos', html)
+        self.assertIn('/produtos?baixo=1', html)
+        self.assertNotIn('Lucro bruto', html)
+        self.assertNotIn('R$ 20,00', html)
+        fila = client.get('/pedidos?status=abertos').get_data(as_text=True)
+        self.assertIn(f'id="pedido-{reservado_id}"', fila)
+        self.assertIn(f'id="pedido-{separando_id}"', fila)
+        self.assertNotIn(f'id="pedido-{cancelado_id}"', fila)
+        separacao = client.get('/pedidos?status=separando').get_data(as_text=True)
+        self.assertIn(f'id="pedido-{separando_id}"', separacao)
+        self.assertNotIn(f'id="pedido-{reservado_id}"', separacao)
+        self.assertIn('Nenhum pedido neste filtro.', client.get('/pedidos?status=pronto').get_data(as_text=True))
 
     def test_falha_financeira_reverte_finalizacao(self):
         p = self.reserva(2)

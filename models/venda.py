@@ -109,6 +109,20 @@ def intervalo_periodo(periodo, hoje):
     return inicio.isoformat(), fim.isoformat()
 
 
+def faturamento_diario(c, inicio, fim):
+    """Faturamento em centavos e número de vendas por dia, sem limite de histórico."""
+    por_dia = {}
+    for dia, total in c.execute('''
+        SELECT substr(v.criado_em, 1, 10), SUM(i.quantidade * i.preco_centavos)
+        FROM vendas v JOIN venda_itens i ON i.venda_id = v.id
+        WHERE v.criado_em >= ? AND v.criado_em < ?
+        GROUP BY v.id
+    ''', (inicio, fim)):
+        valor, quantidade = por_dia.get(dia, (0, 0))
+        por_dia[dia] = (valor + total, quantidade + 1)
+    return por_dia
+
+
 def consultar_vendas(c, inicio, fim, admin=False):
     """Resumo de todo o período; histórico limitado às 100 últimas vendas."""
     vendas = {}

@@ -8,15 +8,20 @@
 {% macro th_ordem(coluna, titulo, classe='') %}
     {% set ativa = (ordem == coluna) %}
     {% set proxima = 'desc' if (ativa and direcao == 'asc') else 'asc' %}
-    <th class="{{ classe }}" aria-sort="{{ ('ascending' if direcao == 'asc' else 'descending') if ativa else 'none' }}">
-        <a class="ordenar" href="{{ url_for('produtos', q=busca or None, categoria=categoria or None, baixo=('1' if so_baixo else None), ordem=coluna, dir=proxima) }}">{{ titulo }}{% if ativa %} <span aria-hidden="true">{{ '▲' if direcao == 'asc' else '▼' }}</span>{% endif %}</a>
+    <th scope="col" class="{{ classe }}" aria-sort="{{ ('ascending' if direcao == 'asc' else 'descending') if ativa else 'none' }}">
+        <a class="ordenar" id="ordem-{{ coluna }}" data-estoque-get href="{{ url_for('produtos', q=busca or None, categoria=categoria or None, baixo=('1' if so_baixo else None), ordem=coluna, dir=proxima) }}">{{ titulo }}{% if ativa %} <span aria-hidden="true">{{ '▲' if direcao == 'asc' else '▼' }}</span>{% endif %}</a>
     </th>
 {% endmacro %}
 
+{% macro custo_produto(p) %}
+    {% if p[4] is not none %}{{ p[4]|real }}{% else %}<span class="sem-dado" title="Custo não informado">—</span>{% endif %}
+{% endmacro %}
+
+<section class="estoque-pagina" aria-labelledby="estoque-titulo">
 <div class="cabecalho">
     <div>
-        <h1>Estoque</h1>
-        <p class="sub">
+        <h1 id="estoque-titulo">Estoque</h1>
+        <p class="sub" data-estoque-contagem>
             {% if busca or categoria or so_baixo %}
                 {{ produtos|length }} de {{ total }} {{ 'produto' if total == 1 else 'produtos' }}
             {% else %}
@@ -24,12 +29,12 @@
             {% endif %}
         </p>
     </div>
-    <a class="btn" href="/movimentar">Movimentar estoque</a>
+    <a class="btn btn-fantasma" href="/movimentar">Movimentar estoque</a>
 </div>
 
-<section class="painel bloco">
-    <h2>Novo produto</h2>
-    <form method="POST" action="/add_produto" class="form-produto" data-calc-margem>
+<details class="estoque-cadastro">
+    <summary class="btn">Novo produto</summary>
+    <form method="POST" action="/add_produto" class="painel form-produto" data-calc-margem>
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
         <div>
             <label for="p-id">ID</label>
@@ -67,12 +72,12 @@
         <p class="dica span-todos" data-margem-saida aria-live="polite"></p>
         <button class="span-todos botao-form">Adicionar produto</button>
     </form>
-</section>
+</details>
 
+<p class="estoque-feedback sub" role="status" data-estoque-feedback></p>
+<div class="estoque-listagem" data-estoque-listagem>
 {% if total %}
-<form method="GET" action="/produtos" class="filtros">
-    <input type="hidden" name="ordem" value="{{ ordem }}">
-    <input type="hidden" name="dir" value="{{ direcao }}">
+<form method="GET" action="/produtos" class="filtros" aria-label="Filtrar produtos" data-estoque-filtros>
     <div class="filtro-busca">
         <label for="f-busca">Buscar</label>
         <input id="f-busca" name="q" type="search" value="{{ busca }}" placeholder="Nome, ID ou categoria" autocomplete="off">
@@ -88,50 +93,81 @@
         </select>
     </div>
     <label class="marcar">
-        <input type="checkbox" name="baixo" value="1" {% if so_baixo %}checked{% endif %}>
+        <input id="f-baixo" type="checkbox" name="baixo" value="1" {% if so_baixo %}checked{% endif %}>
         Só estoque baixo
     </label>
-    <button>Filtrar</button>
+    <div class="estoque-ordenacao">
+        <div>
+            <label for="f-ordem">Ordenar por</label>
+            <select id="f-ordem" name="ordem">
+                {% for valor, nome in [('nome', 'Produto'), ('id', 'ID'), ('preco', 'Preço de venda'), ('quantidade', 'Quantidade')] %}
+                <option value="{{ valor }}"{% if ordem == valor %} selected{% endif %}>{{ nome }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div>
+            <label for="f-direcao">Ordem</label>
+            <select id="f-direcao" name="dir">
+                <option value="asc"{% if direcao == 'asc' %} selected{% endif %}>Crescente</option>
+                <option value="desc"{% if direcao == 'desc' %} selected{% endif %}>Decrescente</option>
+            </select>
+        </div>
+    </div>
+    <button type="submit" id="f-aplicar">Filtrar</button>
     {% if busca or categoria or so_baixo %}
-    <a class="btn btn-fantasma" href="/produtos">Limpar filtros</a>
+    <a class="btn btn-fantasma" data-estoque-get href="/produtos">Limpar filtros</a>
     {% endif %}
 </form>
 {% endif %}
 
 {% if produtos %}
-<div class="tabela-wrap">
-    <table class="tabela-produtos">
+<div class="tabela-wrap" tabindex="0" role="region" aria-label="Lista de produtos">
+    <table class="tabela-produtos" aria-label="Produtos em estoque">
         <thead>
             <tr>
-                {{ th_ordem('id', 'ID') }}
                 {{ th_ordem('nome', 'Produto') }}
-                <th class="num">Custo</th>
+                {{ th_ordem('id', 'ID') }}
+                <th scope="col" class="num">Custo</th>
                 {{ th_ordem('preco', 'Preço de venda', 'num') }}
-                <th class="num">Margem</th>
+                <th scope="col" class="num">Margem</th>
                 {{ th_ordem('quantidade', 'Quantidade', 'num') }}
                 {% if tipo == 'admin' %}
-                <th><span class="sr-only">Ações</span></th>
+                <th scope="col" class="estoque-acoes-titulo">Ações</th>
                 {% endif %}
             </tr>
         </thead>
         <tbody>
             {% for p in produtos %}
+            {% set reservadas = reservas.get(p[0], 0) %}
+            {% set margem = p[2]|margem(p[4]) %}
             <tr>
-                <td data-label="ID">{{ p[0] }}</td>
-                <td data-label="Produto">
+                <td data-label="Produto" class="estoque-produto">
                     <span class="prod-nome">{{ p[1] }}{% if p[6] %}<small class="categoria">{{ p[6] }}</small>{% endif %}</span>
                 </td>
-                <td data-label="Custo" class="num">{% if p[4] is not none %}{{ p[4]|real }}{% else %}<span class="sem-dado" title="Custo não informado">—</span>{% endif %}</td>
+                <td data-label="ID" class="estoque-id estoque-ampla">{{ p[0] }}</td>
+                <td data-label="Custo" class="num estoque-ampla">{{ custo_produto(p) }}</td>
                 <td data-label="Preço de venda" class="num">{{ p[2]|real }}</td>
-                <td data-label="Margem" class="num {% if p[4] is not none and p[2] < p[4] %}neg{% endif %}">{{ p[2]|margem(p[4]) }}</td>
+                <td data-label="Margem" class="num estoque-ampla {% if p[4] is not none and p[2] < p[4] %}neg{% endif %}">{{ margem }}</td>
                 <td data-label="Quantidade" class="num">
-                    {% if p[3] <= 0 %}<span class="selo selo-erro">Sem estoque</span>
-                    {% elif p[3] <= p[5] %}<span class="selo selo-alerta" title="Mínimo definido: {{ p[5] }}">Estoque baixo</span>{% endif %}
-                    <strong class="qtd">{{ p[3] }}</strong>
-                    {% set r = reservas.get(p[0], 0) %}
-                    {% if r %}<small class="reserva" title="Separadas em pedidos ainda não finalizados">{{ r }} reservadas · {{ p[3] - r }} disp.</small>{% endif %}
+                    <div class="estoque-saldo">
+                        <strong class="qtd">{{ p[3] }}</strong>
+                        {% if p[3] <= 0 %}<span class="selo selo-erro">Sem estoque</span>
+                        {% elif p[3] <= p[5] %}<span class="selo selo-alerta" title="Mínimo definido: {{ p[5] }}">Estoque baixo</span>{% endif %}
+                        {% if reservadas %}<small class="reserva" title="Separadas em pedidos ainda não finalizados">{{ reservadas }} reservadas, {{ p[3] - reservadas }} disp.</small>{% endif %}
+                    </div>
                 </td>
 
+                <td class="estoque-compacta">
+                    <details>
+                        <summary>Ver detalhes<span class="sr-only"> de {{ p[1] }}</span></summary>
+                        <dl>
+                            <div><dt>ID</dt><dd>{{ p[0] }}</dd></div>
+                            <div><dt>Custo</dt><dd>{{ custo_produto(p) }}</dd></div>
+                            <div><dt>Margem</dt><dd{% if p[4] is not none and p[2] < p[4] %} class="neg"{% endif %}>{{ margem }}</dd></div>
+                            {% if reservadas %}<div><dt>Reservadas</dt><dd>{{ reservadas }}</dd></div><div><dt>Disponíveis</dt><dd>{{ p[3] - reservadas }}</dd></div>{% endif %}
+                        </dl>
+                    </details>
+                </td>
                 {% if tipo == 'admin' %}
                 <td>
                     <div class="acoes">
@@ -152,13 +188,16 @@
 </div>
 {% elif total %}
 <div class="painel vazio">
-    Nenhum produto encontrado com esses filtros. <a href="/produtos">Limpar filtros</a>
+    Nenhum produto encontrado com esses filtros. <a data-estoque-get href="/produtos">Limpar filtros</a>
 </div>
 {% else %}
 <div class="painel vazio">
-    Nenhum produto cadastrado ainda. Preencha o formulário acima para adicionar o primeiro.
+    Nenhum produto cadastrado ainda. Abra “Novo produto” para adicionar o primeiro.
 </div>
 {% endif %}
+</div>
+</section>
 
 <script src="{{ url_for('static', filename='margem.js') }}"></script>
+<script src="{{ url_for('static', filename='estoque.js') }}" defer></script>
 {% endblock %}

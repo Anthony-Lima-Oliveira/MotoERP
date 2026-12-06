@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="MotoERP para estoque, vendas e atendimento em lojas de motopeças.">
     <title>{% block titulo %}MotoERP{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='assistente.css') }}">
@@ -13,23 +14,82 @@
 <body>
 
 {% if session.get('user') %}
+{% set grupos = [
+    ('', [('Início', '/home', 'inicio')]),
+    ('Operação', [('Estoque', '/produtos', 'estoque'), ('Movimentar', '/movimentar', 'movimentar')]),
+    ('Balcão', [('Pedidos', '/pedidos', 'pedidos'), ('Vendas', '/vendas', 'vendas'), ('Atendimento', '/atendimento', 'atendimento'), ('Assistente IA', '/assistente', 'assistente')]),
+    ('Consultas', [('Histórico', '/historico', 'historico'), ('Relatório', '/relatorio_estoque', 'relatorio')])
+] %}
+{% set caminho = request.path %}
+{% set rota = '/produtos' if caminho.startswith('/produtos/') else caminho %}
+{% set nav_atual = namespace(grupo='', titulo='MotoERP') %}
+{% for grupo, links in grupos %}
+    {% for titulo, href, simbolo in links if href == rota %}
+        {% set nav_atual.grupo = grupo %}
+        {% set nav_atual.titulo = 'Editar produto' if rota != caminho else titulo %}
+    {% endfor %}
+{% endfor %}
+{% set icones = {
+    'marca': 'M12 2.5 20.2 7.3v9.4L12 21.5l-8.2-4.8V7.3ZM12 8.5 15 10.2v3.6L12 15.5l-3-1.7v-3.6Z',
+    'inicio': 'm3 10 9-7 9 7v10h-6v-6H9v6H3Z',
+    'estoque': 'm3 7 9-4 9 4v10l-9 4-9-4ZM3 7l9 4 9-4M12 11v10M7.5 5l9 4',
+    'movimentar': 'M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4',
+    'pedidos': 'M7 4H5v17h14V4h-2M9 3h6v4H9Zm0 9h6m-6 4h6',
+    'vendas': 'M6 7h12l2 14H4Zm3 2V6a3 3 0 0 1 6 0v3',
+    'atendimento': 'M5 15v-3a7 7 0 0 1 14 0v3m-14-2H3v5h4v-5Zm14 0h2v5h-4v-5Zm0 5v1a2 2 0 0 1-2 2h-4',
+    'assistente': 'M12 3 14.2 9.8 21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2ZM20 3v4m-2-2h4',
+    'historico': 'M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6m2-4v5l3 2',
+    'relatorio': 'M4 4v16h16M9 16v-4m5 4V8m5 8V5',
+    'sair': 'M10 4H4v16h6m-1-8h11m-4-4 4 4-4 4',
+    'painel': 'M3 4h18v16H3ZM9 4v16',
+    'menu': 'M4 6h16M4 12h16M4 18h16',
+    'fechar': 'm6 6 12 12M18 6 6 18'
+} %}
+{% macro icone(nome) %}
+<svg class="app-icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ icones[nome] }}"/></svg>
+{% endmacro %}
+<a class="app-pular" href="#conteudo-principal">Ir para o conteúdo</a>
+<div class="app-shell" id="app-shell">
+    <div class="app-menu-posicao" id="app-menu-posicao">
+        <aside class="app-lateral" id="app-lateral">
+            <div class="app-lateral-topo">
+                <a class="app-marca" href="/home" aria-label="MotoERP, início" title="Início">
+                    <span class="app-marca-sinal">{{ icone('marca') }}</span><span class="app-rotulo">MotoERP</span>
+                </a>
+                <button type="button" class="btn btn-fantasma app-icone-btn app-menu-fechar" id="app-menu-fechar" aria-label="Fechar menu" hidden>{{ icone('fechar') }}</button>
+            </div>
+            <nav class="app-nav" aria-label="Principal">
+                {% for grupo, links in grupos %}
+                <div class="app-nav-grupo">
+                    {% if grupo %}<p class="app-nav-titulo">{{ grupo }}</p>{% endif %}
+                    {% for titulo, href, simbolo in links %}
+                    <a class="app-nav-link" href="{{ href }}" title="{{ titulo }}"{% if rota == href %} aria-current="{{ 'page' if rota == caminho else 'location' }}"{% endif %}>
+                        {{ icone(simbolo) }}<span class="app-rotulo">{{ titulo }}</span>
+                    </a>
+                    {% endfor %}
+                </div>
+                {% endfor %}
+            </nav>
+            <div class="app-lateral-rodape">
+                <a class="app-nav-link" href="/logout" title="Sair">{{ icone('sair') }}<span class="app-rotulo">Sair</span></a>
+            </div>
+        </aside>
+    </div>
+    <dialog class="app-menu-dialogo" id="app-menu-dialogo" aria-label="Menu principal"></dialog>
+    <div class="app-area">
 <header class="topbar">
-    <div class="topbar-in">
-        <a class="marca" href="/home" aria-label="MotoERP, início"><b>Moto</b>ERP</a>
-
-        <nav class="nav" aria-label="Principal">
-            <a href="/home" {% if request.path == '/home' %}aria-current="page"{% endif %}>Início</a>
-            <a href="/produtos" {% if request.path == '/produtos' %}aria-current="page"{% endif %}>Estoque</a>
-            <a href="/movimentar" {% if request.path == '/movimentar' %}aria-current="page"{% endif %}>Movimentar</a>
-            <a href="/pedidos" {% if request.path == '/pedidos' %}aria-current="page"{% endif %}>Pedidos</a>
-            <a href="/vendas" {% if request.path == '/vendas' %}aria-current="page"{% endif %}>Vendas</a>
-            <a href="/atendimento" {% if request.path == '/atendimento' %}aria-current="page"{% endif %}>Atendimento</a>
-            <a href="/assistente" {% if request.path == '/assistente' %}aria-current="page"{% endif %}>Assistente IA</a>
-            <a href="/historico" {% if request.path == '/historico' %}aria-current="page"{% endif %}>Histórico</a>
-            <a href="/relatorio_estoque" {% if request.path == '/relatorio_estoque' %}aria-current="page"{% endif %}>Relatório</a>
-        </nav>
-
-        <div class="usuario">
+    <div class="app-barra">
+        <div class="app-contexto">
+            <button type="button" id="app-menu-alternar" class="btn btn-fantasma app-icone-btn" aria-label="Recolher menu lateral" aria-controls="app-lateral" aria-expanded="true" hidden>
+                <span class="app-icone-desktop">{{ icone('painel') }}</span><span class="app-icone-mobile">{{ icone('menu') }}</span>
+            </button>
+            <a class="app-marca app-marca-mobile" href="/home" aria-label="MotoERP, início">MotoERP</a>
+            <div class="app-caminho">
+                {% if nav_atual.grupo %}<span>{{ nav_atual.grupo }}</span><span class="app-caminho-divisor" aria-hidden="true">/</span>{% endif %}
+                <strong>{{ nav_atual.titulo }}</strong>
+            </div>
+        </div>
+        <div class="app-usuario">
             <div class="notificacoes" id="notificacoes" data-lista="{{ url_for('notificacoes_lista') }}" data-ler="{{ url_for('notificacoes_ler', pedido_id=0) }}" data-pedidos="{{ url_for('pedidos') }}" data-csrf="{{ csrf_token() }}">
                 <button type="button" id="notif-sino" class="notif-sino btn btn-fantasma btn-pequeno" aria-label="Notificações" aria-expanded="false" aria-controls="notif-painel">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
@@ -37,22 +97,23 @@
                 </button>
                 <section id="notif-painel" class="notif-painel" aria-label="Notificações de pedidos" hidden>
                     <div class="notif-cabecalho"><strong>Notificações</strong><button type="button" id="notif-som" class="btn btn-fantasma btn-pequeno" aria-pressed="false">Ativar som</button></div>
-                    <p id="notif-estado" class="sub" role="status">Consultando pedidos...</p>
+                    <p id="notif-estado" class="sub" role="status">Consultando pedidos…</p>
                     <div id="notif-lista" class="notif-lista"></div>
                 </section>
                 <span id="notif-anuncio" class="sr-only" role="status"></span>
             </div>
-            <span><strong>{{ session['user'] }}</strong>
-                <span class="papel">{{ 'Administrador' if session.get('tipo') == 'admin' else 'Operador' }}</span>
-            </span>
-            <a class="btn btn-fantasma btn-pequeno" href="/logout">Sair</a>
+            {% set papel = 'Administrador' if session.get('tipo') == 'admin' else 'Operador' %}
+            <div class="app-perfil" title="{{ session['user'] }} ({{ papel }})">
+                <span class="app-inicial" aria-hidden="true">{{ session['user'][:1]|upper }}</span>
+                <span class="app-perfil-texto"><strong>{{ session['user'] }}</strong><small>{{ papel }}</small></span>
+            </div>
         </div>
     </div>
 </header>
 {% endif %}
 
 {% block corpo %}
-<main class="pagina">
+<main class="pagina" id="conteudo-principal" tabindex="-1">
     {% with mensagens = get_flashed_messages(with_categories=true) %}
         {% for categoria, mensagem in mensagens %}
         <p class="aviso aviso-{{ categoria }}" role="{{ 'alert' if categoria == 'erro' else 'status' }}">{{ mensagem }}</p>
@@ -63,6 +124,11 @@
 </main>
 {% endblock %}
 
-{% if session.get('user') %}<script src="{{ url_for('static', filename='notificacoes.js') }}" defer></script>{% endif %}
+{% if session.get('user') %}
+    </div>
+</div>
+<script src="{{ url_for('static', filename='interface.js') }}" defer></script>
+<script src="{{ url_for('static', filename='notificacoes.js') }}" defer></script>
+{% endif %}
 </body>
 </html>

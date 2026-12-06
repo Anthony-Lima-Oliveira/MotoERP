@@ -56,7 +56,7 @@
         contador.hidden = dados.nao_lidas === 0;
         contador.textContent = dados.nao_lidas > 99 ? '99+' : String(dados.nao_lidas);
         sino.setAttribute('aria-label', `Notificações: ${dados.nao_lidas} não lidas`);
-        estado.textContent = dados.itens.length ? `${dados.nao_lidas} não lida(s) · até 50 notificações` : 'Nenhum novo pedido desde a instalação.';
+        estado.textContent = dados.itens.length ? `${dados.nao_lidas} não lida(s). Exibindo até 50 notificações.` : 'Nenhum novo pedido desde a instalação.';
         const focado = document.activeElement;
         // Não substituir a lista a cada consulta se nada mudou, preservando foco e rolagem.
         const chave = JSON.stringify(dados.itens);
@@ -67,10 +67,11 @@
         for (const item of dados.itens) {
             const bloco = document.createElement('article');
             bloco.className = 'notif-item' + (item.nao_lida ? ' nova' : '');
-            bloco.append(texto('strong', `Pedido #${item.pedido_id}${item.nao_lida ? ' · Novo' : ''}`),
+            bloco.append(texto('strong', `Pedido #${item.pedido_id}${item.nao_lida ? ' (novo)' : ''}`),
                 texto('p', item.cliente), texto('p', moeda.format(item.total_centavos / 100)),
-                texto('p', `${status[item.status] || item.status} · ${item.origem}`, 'sub'),
-                texto('p', `${item.criado_em} · ${item.criado_por}`, 'sub'));
+                texto('p', status[item.status] || item.status, 'sub'),
+                texto('p', item.origem, 'sub'),
+                texto('p', `${item.criado_em}, por ${item.criado_por}`, 'sub'));
             const acoes = document.createElement('div'); acoes.className = 'notif-acoes';
             const link = texto('a', 'Visualizar pedido');
             link.href = raiz.dataset.pedidos + '#pedido-' + item.pedido_id;
@@ -86,7 +87,8 @@
         }
         if (foco) {
             const novo = Array.from(lista.querySelectorAll('[data-foco]')).find(el => el.dataset.foco === foco);
-            (novo || sino).focus();
+            const pedido = foco.startsWith('ler-') && lista.querySelector(`[data-foco="ver-${foco.slice(4)}"]`);
+            (novo || pedido || sino).focus();
         }
     }
     async function consultar() {
@@ -107,15 +109,15 @@
         } catch (_) { if (atual === geracao) estado.textContent = 'Não foi possível atualizar. Tentaremos novamente.'; }
     }
     async function marcar(id, botao) {
-        if (emLeitura || parado) return;
-        emLeitura = true; ++geracao; botao.disabled = true;
+        if (emLeitura || parado || botao.getAttribute('aria-disabled') === 'true') return;
+        emLeitura = true; ++geracao; botao.setAttribute('aria-disabled', 'true');
         try {
             const url = raiz.dataset.ler.replace(/\/0\/ler$/, `/${id}/ler`);
             const r = await fetch(url, {method:'POST', credentials:'same-origin', body:new URLSearchParams({csrf:raiz.dataset.csrf})});
             if (!r.ok || r.redirected || !(await r.json()).ok) throw Error('Leitura não registrada');
             emLeitura = false; await consultar();
         } catch (_) { estado.textContent = 'Não foi possível marcar como lida. Tente novamente.'; }
-        finally { emLeitura = false; botao.disabled = false; }
+        finally { emLeitura = false; botao.removeAttribute('aria-disabled'); }
     }
     async function ciclo() { await consultar(); if (!parado) setTimeout(ciclo, 8000); }
     ciclo();
