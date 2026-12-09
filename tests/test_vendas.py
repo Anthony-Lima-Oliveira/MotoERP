@@ -261,6 +261,46 @@ class VendasTest(unittest.TestCase):
         html=client.get('/vendas').get_data(as_text=True)
         self.assertNotIn('Lucro bruto',html);self.assertNotIn('R$ 30,00',html)
 
+    @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
+    def test_resumo_distingue_prejuizo_margem_indefinida_e_custo_ausente(self):
+        import importlib
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {'MOTOERP_SECRET_KEY': 'teste-local-nao-usar-em-producao'}):
+            app = importlib.import_module('app').app
+        client = app.test_client()
+        with client.session_transaction() as sess:
+            sess.update(user='admin', tipo='admin', instancia_login=app.config['INSTANCIA_LOGIN'])
+
+        def resumo_html():
+            html = client.get('/vendas?periodo=mes').get_data(as_text=True)
+            return html.split('id="vendas-resumo-titulo"', 1)[1].split('</section>', 1)[0]
+
+        with self.db:
+            self.db.execute('UPDATE produtos SET preco=0 WHERE id=?', ('a',))
+        self.venda([('a', 1, 0)])
+        html = resumo_html()
+        self.assertIn('R$ -20,00', html)
+        self.assertIn('Prejuízo no período', html)
+        self.assertIn('Sem faturamento', html)
+
+        with self.db:
+            self.db.execute('UPDATE produtos SET custo=480 WHERE id=?', ('b',))
+        self.venda([('b', 1, 50000)], token='b' * 32)
+        html = resumo_html()
+        self.assertIn('R$ 500,00', html)
+        self.assertIn('R$ 0,00', html)
+        self.assertIn('0,00%', html)
+        self.assertNotIn('Prejuízo no período', html)
+
+        self.venda([('c', 1, 1000)], token='c' * 32)
+        html = resumo_html()
+        self.assertIn('R$ 510,00', html)
+        self.assertIn('Custo histórico incompleto', html)
+        self.assertIn('Indeterminado', html)
+        self.assertIn('Indeterminada', html)
+        self.assertNotIn('Prejuízo no período', html)
+
 
 if __name__ == '__main__':
     unittest.main()
