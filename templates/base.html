@@ -1,12 +1,28 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR"{% if session.get('user') %} data-preferencia-menu="motoerp.menu-recolhido"{% endif %}>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="MotoERP para estoque, vendas e atendimento em lojas de motopeças.">
     <title>{% block titulo %}MotoERP{% endblock %}</title>
+    {% if session.get('user') %}
+    <script>
+        // A preferência precisa estar disponível antes do primeiro layout.
+        (() => {
+            const raiz = document.documentElement;
+            function aplicarPreferencia() {
+                try {
+                    raiz.classList.toggle('app-menu-recolhido', localStorage.getItem(raiz.dataset.preferenciaMenu) === '1');
+                } catch { /* Preferência indisponível. */ }
+            }
+            aplicarPreferencia();
+            window.addEventListener('pageshow', evento => {
+                if (evento.persisted) aplicarPreferencia();
+            });
+        })();
+    </script>
+    {% endif %}
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='assistente.css') }}">
     {% if session.get('user') %}<link rel="stylesheet" href="{{ url_for('static', filename='notificacoes.css') }}">{% endif %}
     {% block estilos %}{% endblock %}
 </head>

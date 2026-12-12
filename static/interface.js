@@ -1,18 +1,15 @@
 (() => {
-    const shell = document.getElementById('app-shell');
+    const raiz = document.documentElement;
     const posicao = document.getElementById('app-menu-posicao');
     const lateral = document.getElementById('app-lateral');
     const dialogo = document.getElementById('app-menu-dialogo');
     const alternar = document.getElementById('app-menu-alternar');
     const fechar = document.getElementById('app-menu-fechar');
     const compacto = window.matchMedia('(max-width: 960px)');
-    const chave = 'motoerp.menu-recolhido';
-
-    let recolhido = false;
-    try { recolhido = localStorage.getItem(chave) === '1'; } catch { /* Preferência indisponível. */ }
+    const classeRecolhido = 'app-menu-recolhido';
 
     function atualizarControle() {
-        const aberto = compacto.matches ? dialogo.open : !recolhido;
+        const aberto = compacto.matches ? dialogo.open : !raiz.classList.contains(classeRecolhido);
         const rotulo = compacto.matches ? (aberto ? 'Fechar menu' : 'Abrir menu') :
             (aberto ? 'Recolher menu lateral' : 'Expandir menu lateral');
         alternar.setAttribute('aria-expanded', String(aberto));
@@ -36,7 +33,6 @@
             alternar.hidden = compacto.matches;
             fechar.hidden = true;
         }
-        shell.classList.toggle('app-menu-recolhido', recolhido && !compacto.matches);
         atualizarControle();
     }
 
@@ -45,9 +41,10 @@
             dialogo.showModal();
             (lateral.querySelector('[aria-current]') || fechar).focus();
         } else {
-            recolhido = !recolhido;
-            shell.classList.toggle('app-menu-recolhido', recolhido);
-            try { localStorage.setItem(chave, recolhido ? '1' : '0'); } catch { /* Preferência indisponível. */ }
+            const recolhido = raiz.classList.toggle(classeRecolhido);
+            try {
+                localStorage.setItem(raiz.dataset.preferenciaMenu, recolhido ? '1' : '0');
+            } catch { /* Preferência indisponível. */ }
         }
         atualizarControle();
     });
@@ -60,5 +57,8 @@
         if (compacto.matches && !dialogo.open) alternar.focus();
     });
     compacto.addEventListener('change', ajustarMenu);
+    window.addEventListener('pageshow', evento => {
+        if (evento.persisted) atualizarControle();
+    });
     ajustarMenu();
 })();

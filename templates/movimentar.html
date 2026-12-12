@@ -53,7 +53,7 @@
                            data-estoque="{{ p[2] }}" data-reservado="{{ p[4] }}" data-nome="{{ p[1] }}"
                            {% if p[0]|string == produto_sel %}checked{% endif %} required>
                     <label for="prod-{{ loop.index }}">
-                        <span>{{ p[1] }} <small>ID {{ p[0] }}</small></span>
+                        <span>{{ p[1] }} <small>ID {{ p[0] }}</small><small class="mov-selecionado" aria-hidden="true">Selecionado</small></span>
                         <span class="prod-estoque">
                             {% if p[2] <= 0 %}<span class="selo selo-erro">Sem estoque</span>
                             {% elif p[2] <= p[3] %}<span class="selo selo-alerta">Estoque baixo</span>{% endif %}
@@ -184,7 +184,10 @@
         botao.disabled = !valido;
     }
 
-    form.addEventListener('change', atualizar);
+    form.addEventListener('change', function (e) {
+        atualizar();
+        if (busca && e.target.name === 'produto_id') filtrarProdutos();
+    });
     qtd.addEventListener('input', atualizar);
 
     form.querySelectorAll('.passo').forEach(function (b) {
@@ -195,17 +198,20 @@
         });
     });
 
-    if (busca) {
-        busca.addEventListener('input', function () {
-            var q = semAcento(busca.value.trim());
-            var visiveis = 0;
-            form.querySelectorAll('.item-produto').forEach(function (li) {
-                var achou = semAcento(li.dataset.busca).indexOf(q) !== -1;
-                li.hidden = !achou;
-                if (achou) visiveis++;
-            });
-            vazio.hidden = visiveis > 0;
+    function filtrarProdutos() {
+        var q = semAcento(busca.value.trim());
+        var achouProduto = false;
+        produtos.forEach(function (produto) {
+            var li = produto.closest('.item-produto');
+            var achou = semAcento(li.dataset.busca).indexOf(q) !== -1;
+            li.hidden = !achou && !produto.checked;
+            if (achou) achouProduto = true;
         });
+        vazio.hidden = achouProduto;
+    }
+
+    if (busca) {
+        busca.addEventListener('input', filtrarProdutos);
         // Enter na busca não deve enviar o formulário
         busca.addEventListener('keydown', function (e) {
             if (e.key === 'Enter') e.preventDefault();
