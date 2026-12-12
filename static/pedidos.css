@@ -26,7 +26,6 @@
     display: grid;
     gap: 20px;
     margin-top: 12px;
-    max-width: 900px;
 }
 
 .pedidos-form .aviso { margin: 0; }

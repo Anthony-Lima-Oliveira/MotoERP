@@ -80,7 +80,7 @@ class LoginTest(unittest.TestCase):
         resposta = client.get('/')
         self.assertEqual(resposta.status_code, 200)
         html = resposta.get_data(as_text=True)
-        self.assertIn('Entrar no estoque', html)
+        self.assertIn('Entrar no MotoERP', html)
         self.assertNotIn('<header class="topbar">', html)
 
     def test_anonimo_nao_acessa_paginas_ou_notificacoes(self):

@@ -145,8 +145,8 @@
                     <span class="prod-nome">{{ p[1] }}{% if p[6] %}<small class="categoria">{{ p[6] }}</small>{% endif %}</span>
                 </td>
                 <td data-label="ID" class="estoque-id estoque-ampla">{{ p[0] }}</td>
-                <td data-label="Custo" class="num estoque-ampla">{{ custo_produto(p) }}</td>
-                <td data-label="Preço de venda" class="num">{{ p[2]|real }}</td>
+                <td data-label="Custo" class="num estoque-ampla estoque-valor">{{ custo_produto(p) }}</td>
+                <td data-label="Preço de venda" class="num estoque-valor">{{ p[2]|real }}</td>
                 <td data-label="Margem" class="num estoque-ampla {% if p[4] is not none and p[2] < p[4] %}neg{% endif %}">{{ margem }}</td>
                 <td data-label="Quantidade" class="num">
                     <div class="estoque-saldo">
