@@ -1,16 +1,22 @@
 const mensagens = document.getElementById('mensagens');
 if (mensagens) mensagens.scrollTop = mensagens.scrollHeight;
-const analise = document.getElementById('analise');
-if (analise) analise.addEventListener('submit', () => {
-    analise.querySelector('button').disabled = true;
-    document.getElementById('espera').hidden = false;
-});
-const confirmar = document.getElementById('confirmar');
-if (confirmar) confirmar.addEventListener('submit', () => {
-    confirmar.querySelector('button').disabled = true;
-});
 
-const respostaHumana = document.getElementById('resposta-humana');
-if (respostaHumana) respostaHumana.addEventListener('submit', () => {
-    respostaHumana.querySelector('button').disabled = true;
-});
+for (const formulario of document.querySelectorAll('[data-central-envio]')) {
+    const botao = formulario.querySelector('button[type="submit"]');
+    const progresso = formulario.querySelector('[data-central-progresso]');
+
+    formulario.addEventListener('submit', evento => {
+        if (botao.disabled) {
+            evento.preventDefault();
+            return;
+        }
+
+        botao.disabled = true;
+        progresso.textContent = formulario.dataset.centralEnvio;
+    });
+
+    window.addEventListener('pageshow', () => {
+        botao.disabled = false;
+        progresso.textContent = '';
+    });
+}

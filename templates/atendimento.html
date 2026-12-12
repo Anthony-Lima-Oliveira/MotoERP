@@ -1,119 +1,226 @@
 {% extends "base.html" %}
 {% block titulo %}Atendimento | MotoERP{% endblock %}
-{% block estilos %}<link rel="stylesheet" href="{{ url_for('static', filename='atendimento.css') }}">{% endblock %}
+{% block estilos %}
+<link rel="stylesheet" href="{{ url_for('static', filename='atendimento.css') }}">
+{% endblock %}
 {% block conteudo %}
-<div class="cabecalho"><div><h1>Central de Atendimento</h1><p class="sub">Conversas locais independentes · Ollama / Qwen3 4B</p></div></div>
-<p class="sub">Ambiente de teste: use identificações fictícias. O WhatsApp ainda não está conectado.</p>
-{% set modos = {'ia':'IA atendendo', 'aguardando':'Aguardando funcionário', 'humano':'Atendimento humano'} %}
+{% set modos = {'ia': 'IA atendendo', 'aguardando': 'Aguardando funcionário', 'humano': 'Atendimento humano'} %}
+{% set autores = {'cliente': 'Cliente', 'assistente': 'Assistente IA', 'funcionario': 'Funcionário', 'sistema': 'Sistema'} %}
+{% set destino = url_for('atendimento', busca=busca or none) %}
+{% macro estado(modo) -%}
+    <span class="central-status modo-{{ modo }}">{{ modos[modo] }}</span>
+{%- endmacro %}
 {% macro dados_acao(acao) %}
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <input type="hidden" name="cid" value="{{ atual.id }}">
     <input type="hidden" name="versao" value="{{ atual.versao }}">
     <input type="hidden" name="acao" value="{{ acao }}">
 {% endmacro %}
-<div class="central-layout">
-    <aside class="painel bloco central-lista">
-        <h2>Meus atendimentos</h2>
-        <form method="post" action="{{ url_for('atendimento') }}" class="central-form">
-            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-            <input type="hidden" name="acao" value="criar">
-            <label for="novo-cliente">Identificação do cliente</label>
-            <input id="novo-cliente" name="cliente" maxlength="120" required placeholder="Cliente TESTE A">
-            <button type="submit" class="btn">+ Novo atendimento</button>
-        </form>
-        <form method="get" class="central-busca">
-            <label for="busca">Buscar conversa</label>
-            <input id="busca" name="busca" value="{{ busca }}" maxlength="120" placeholder="Nome do cliente">
-            <button type="submit" class="btn btn-fantasma btn-pequeno">Buscar</button>
-            {% if busca %}<a href="{{ url_for('atendimento') }}">Limpar</a>{% endif %}
-        </form>
-        <p class="sub">Até 100 resultados recentes</p>
-        <nav class="central-conversas" aria-label="Atendimentos">
-            {% for a in atendimentos %}
-            <a class="central-conversa" href="{{ url_for('atendimento', cid=a.id, busca=busca) }}" {% if atual and atual.id == a.id %}aria-current="page"{% endif %}>
-                <strong>{{ a.cliente }}</strong><span class="sub central-resumo">{{ a.ultimo }}</span>
-                <span class="central-status modo-{{ a.modo }}">{{ modos[a.modo] }}</span>
-                <small class="sub">{{ a.atualizado_em|data_br }} · {{ a.itens }} item(ns)</small>
-            </a>
-            {% else %}<p class="sub">Nenhum atendimento encontrado.</p>{% endfor %}
-        </nav>
-    </aside>
+{% macro enviar(rotulo, secundaria=false, id_estado=none, indisponivel=false) %}
+    <div class="central-envio">
+        <button type="submit" class="btn{% if secundaria %} btn-fantasma{% endif %}"{% if indisponivel %} disabled{% endif %}>{{ rotulo }}</button>
+        <p class="central-progresso" role="status" data-central-progresso{% if id_estado %} id="{{ id_estado }}"{% endif %}></p>
+    </div>
+{% endmacro %}
+<div class="central-atendimento">
+    <header class="cabecalho central-cabecalho">
+        <div>
+            <h1>Central de Atendimento</h1>
+            <p class="sub">Atendimento local com Ollama (Qwen3 4B). Use identificações fictícias neste ambiente de teste.</p>
+        </div>
+    </header>
+
     {% if atual %}
-    <section class="painel bloco ia-chat central-chat">
-        <div class="ia-head"><h2>{{ atual.cliente }}</h2><span class="central-status modo-{{ atual.modo }}">{{ modos[atual.modo] }}</span></div>
-        <p class="sub">{% if atual.modo == 'ia' %}Simule mensagens deste cliente. A IA está respondendo.{% elif atual.modo == 'aguardando' %}O cliente solicitou um funcionário. A IA está pausada.{% else %}Você está atendendo. A IA está pausada.{% endif %}</p>
-        <div class="central-acoes">
-            {% if atual.modo != 'humano' %}
-            <form method="post" action="{{ url_for('atendimento') }}">
-                {{ dados_acao('assumir') }}
-                <button class="btn {{ 'btn-fantasma' if atual.modo == 'ia' else '' }}" type="submit">Assumir atendimento</button>
-            </form>
-            {% else %}
-            <form method="post" action="{{ url_for('atendimento') }}">
-                {{ dados_acao('devolver_ia') }}
-                <button class="btn btn-fantasma" type="submit">Devolver à IA</button>
-            </form>
-            {% endif %}
-        </div>
-        <div class="ia-mensagens" id="mensagens" role="log" aria-label="Conversa selecionada">
-            <div class="ia-balao ia-assistente"><small>Assistente</small><p>Olá! Qual peça ou acessório você procura?</p></div>
-            {% for m in atual.estado.historico %}
-            <div class="ia-balao {{ 'ia-cliente' if m.role == 'cliente' else 'central-sistema' if m.role == 'sistema' else 'central-funcionario' if m.role == 'funcionario' else 'ia-assistente' }}"><small>{{ {'cliente':'Cliente', 'assistente':'Assistente IA', 'funcionario':'Funcionário', 'sistema':'Sistema'}.get(m.role, 'Mensagem') }}</small><p>{{ m.texto }}</p></div>
-            {% endfor %}
-        </div>
-        <form method="post" action="{{ url_for('atendimento') }}" id="analise">
-            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-            <input type="hidden" name="cid" value="{{ atual.id }}">
-            <input type="hidden" name="versao" value="{{ atual.versao }}">
-            <input type="hidden" name="acao" value="analisar">
-            <label for="mensagem">Mensagem do cliente</label>
-            <textarea id="mensagem" name="mensagem" rows="3" maxlength="1000" required placeholder="Ex.: Tem capacete LS2?"></textarea>
-            <button class="btn" type="submit">Enviar mensagem</button>
-            <p class="sub" id="espera" role="status" hidden>{{ 'Consultando a IA local...' if atual.modo == 'ia' else 'Salvando mensagem...' }}</p>
-        </form>
-        {% if atual.modo == 'humano' %}
-        <form method="post" action="{{ url_for('atendimento') }}" id="resposta-humana" class="central-resposta">
-            {{ dados_acao('responder_humano') }}
-            <label for="resposta">Sua resposta ao cliente</label>
-            <textarea id="resposta" name="mensagem" rows="3" maxlength="1000" required placeholder="Digite sua resposta..."></textarea>
-            <button class="btn" type="submit">Enviar resposta</button>
-        </form>
-        {% endif %}
-    </section>
-    <section class="painel bloco ia-carrinho central-carrinho">
-        <h2>Carrinho</h2><p class="sub">Rascunho de {{ atual.cliente }}. A reserva depende do funcionário.</p>
-        {% for item in linhas %}
-        <div class="ia-item"><h3>{{ item.nome }}</h3><p>{{ item.quantidade }} un. × {{ item.preco_centavos|centavos_real }}</p><p class="sub">Disponível agora: {{ item.disponivel }} un.</p><strong>{{ item.subtotal_centavos|centavos_real }}</strong>
-            {% if item.quantidade > item.disponivel %}<p class="aviso aviso-erro">Estoque insuficiente ou produto indisponível.</p>{% endif %}
-        </div>
-        {% else %}<p class="sub">Nenhum item no carrinho.</p>{% endfor %}
-        {% if linhas %}<p class="ia-total"><strong>Total</strong><strong>{{ total|centavos_real }}</strong></p>{% endif %}
-        {% if proposta %}
-        <form method="post" action="{{ url_for('atendimento') }}" id="confirmar">
-            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-            <input type="hidden" name="cid" value="{{ atual.id }}">
-            <input type="hidden" name="versao" value="{{ atual.versao }}">
-            <input type="hidden" name="acao" value="confirmar">
-            <input type="hidden" name="proposta" value="{{ proposta }}">
-            <label class="ia-check"><input type="checkbox" name="conferido" value="sim" required> Conferi itens, quantidades, preços e a aceitação do cliente.</label>
-            <button class="btn" type="submit">Confirmar e reservar pedido</button>
-            <p class="sub">Proposta válida por 10 minutos. O ERP revalida os dados antes de reservar.</p>
-        </form>
-        {% elif linhas %}
-            {% if atual.modo == 'humano' %}
-            <form method="post" action="{{ url_for('atendimento') }}">
-                {{ dados_acao('revisar_carrinho') }}
-                <button type="submit" class="btn btn-fantasma">Revisar carrinho</button>
-            </form>
-            <p class="sub">Revise os valores e confirme a aceitação do cliente. Para alterar itens do carrinho, devolva o atendimento à IA.</p>
-            {% elif atual.modo == 'aguardando' %}<p class="sub">Assuma o atendimento para revisar o carrinho.</p>
-            {% else %}<p class="sub">Envie uma nova mensagem para revisar o pedido antes de confirmar.</p>{% endif %}
-        {% endif %}
-        <p><a href="{{ url_for('pedidos') }}">Ver pedidos reservados</a></p>
-    </section>
-    {% else %}
-    <section class="painel bloco central-vazio"><h2>Selecione ou crie um atendimento</h2><p class="sub">Cada cliente tem sua própria conversa e seu próprio carrinho.</p></section>
+    <nav class="central-atalhos" aria-label="Seções do atendimento">
+        <a href="#conversas">Conversas</a>
+        <a href="#conversa">Histórico</a>
+        <a href="#carrinho">Carrinho</a>
+    </nav>
     {% endif %}
+
+    <div class="central-layout">
+        <aside class="painel central-lista" id="conversas" aria-labelledby="conversas-titulo" tabindex="-1">
+            <div class="central-painel-cabecalho">
+                <h2 id="conversas-titulo">Meus atendimentos</h2>
+                <details class="central-criar"{% if not atual and not busca %} open{% endif %}>
+                    <summary class="btn btn-fantasma">Novo atendimento</summary>
+                    <form method="post" action="{{ destino }}" class="central-form" data-central-envio="Criando atendimento…">
+                        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                        <input type="hidden" name="acao" value="criar">
+                        <label for="novo-cliente">Identificação do cliente</label>
+                        <input id="novo-cliente" name="cliente" maxlength="120" required placeholder="Cliente TESTE A">
+                        {{ enviar('Criar atendimento') }}
+                    </form>
+                </details>
+                <form method="get" action="{{ url_for('atendimento') }}" class="central-busca">
+                    <label for="busca">Buscar conversa</label>
+                    <div class="central-busca-campos">
+                        <input type="search" id="busca" name="busca" value="{{ busca }}" maxlength="120" placeholder="Nome do cliente">
+                        <button type="submit" class="btn btn-fantasma">Buscar</button>
+                    </div>
+                    {% if busca %}<a href="{{ url_for('atendimento') }}">Limpar busca</a>{% endif %}
+                </form>
+            </div>
+            {% if atendimentos %}
+            <nav class="central-conversas" aria-label="Atendimentos">
+                <ul>
+                    {% for a in atendimentos %}
+                    <li>
+                        <a class="central-conversa" href="{{ url_for('atendimento', cid=a.id, busca=busca or none, _anchor='conversa') }}"{% if atual and atual.id == a.id %} aria-current="page"{% endif %}>
+                            <strong>{{ a.cliente }}</strong>
+                            <span class="central-resumo">{{ a.ultimo }}</span>
+                            {{ estado(a.modo) }}
+                            <small class="central-meta">
+                                <time datetime="{{ a.atualizado_em|replace(' ', 'T') }}">{{ a.atualizado_em|data_br }}</time>
+                                <span>{{ a.itens }} {{ 'item' if a.itens == 1 else 'itens' }}</span>
+                            </small>
+                        </a>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </nav>
+            <p class="central-limite sub">Até 100 resultados recentes</p>
+            {% else %}
+            <p class="central-limite sub">{{ 'Nenhuma conversa corresponde à busca.' if busca else 'Seus atendimentos aparecem aqui depois que você criar a primeira conversa.' }}</p>
+            {% endif %}
+        </aside>
+
+        {% if atual %}
+        <section class="painel central-chat" id="conversa" aria-labelledby="conversa-titulo" tabindex="-1">
+            <header class="central-painel-cabecalho central-chat-cabecalho">
+                <nav class="central-atalhos" aria-label="Navegar a partir da conversa">
+                    <a href="#conversas">Conversas</a>
+                    <a href="#carrinho">Carrinho</a>
+                </nav>
+                <div class="central-chat-titulo">
+                    <h2 id="conversa-titulo">{{ atual.cliente }}</h2>
+                    {{ estado(atual.modo) }}
+                </div>
+                {% if atual.modo == 'humano' %}
+                    <p class="sub">Você está atendendo. A IA está pausada.</p>
+                    <form method="post" action="{{ destino }}#conversa" data-central-envio="Devolvendo à IA…">
+                        {{ dados_acao('devolver_ia') }}
+                        {{ enviar('Devolver à IA', secundaria=true) }}
+                    </form>
+                {% else %}
+                    <p class="sub">{{ 'A IA está pausada. Assuma para responder ao cliente.' if atual.modo == 'aguardando' else 'A IA responde às mensagens simuladas do cliente.' }}</p>
+                    <form method="post" action="{{ destino }}#conversa" data-central-envio="Assumindo atendimento…">
+                        {{ dados_acao('assumir') }}
+                        {{ enviar('Assumir atendimento', secundaria=atual.modo == 'ia') }}
+                    </form>
+                {% endif %}
+            </header>
+
+            <div class="central-mensagens" id="mensagens" role="log" aria-label="Histórico da conversa"{% if atual.estado.historico %} tabindex="0"{% endif %}>
+                {% if atual.estado.historico %}
+                <ol>
+                    {% for m in atual.estado.historico %}
+                    <li class="central-mensagem autor-{{ m.role }}">
+                        <strong>{{ autores.get(m.role, 'Mensagem') }}</strong>
+                        <p>{{ m.texto }}</p>
+                    </li>
+                    {% endfor %}
+                </ol>
+                {% else %}
+                <div class="central-sem-mensagens">
+                    <strong>Nenhuma mensagem ainda.</strong>
+                    <p class="sub">Simule uma mensagem do cliente para começar. Ex.: “Tem capacete LS2?”</p>
+                </div>
+                {% endif %}
+            </div>
+
+            <div class="central-compositor">
+                {% if atual.modo == 'humano' %}
+                <form method="post" action="{{ destino }}#conversa" id="resposta-humana" data-central-envio="Enviando resposta…">
+                    {{ dados_acao('responder_humano') }}
+                    <label for="resposta">Sua resposta ao cliente</label>
+                    <textarea id="resposta" name="mensagem" rows="3" maxlength="1000" required placeholder="Digite sua resposta…"></textarea>
+                    {{ enviar('Enviar resposta') }}
+                </form>
+                <details class="central-simulacao">
+                    <summary>Simular mensagem do cliente</summary>
+                {% endif %}
+                <form method="post" action="{{ destino }}#conversa" id="analise" data-central-envio="Enviando mensagem…">
+                    {{ dados_acao('analisar') }}
+                    <label for="mensagem">Mensagem do cliente (simulação)</label>
+                    <textarea id="mensagem" name="mensagem" rows="3" maxlength="1000" required placeholder="Ex.: Tem capacete LS2?"></textarea>
+                    {{ enviar('Enviar mensagem', secundaria=atual.modo != 'ia', id_estado='espera') }}
+                </form>
+                {% if atual.modo == 'humano' %}</details>{% endif %}
+            </div>
+        </section>
+
+        <section class="painel central-carrinho" id="carrinho" aria-labelledby="carrinho-titulo" tabindex="-1">
+            <header class="central-painel-cabecalho">
+                <h2 id="carrinho-titulo">Carrinho</h2>
+                <p class="sub">Rascunho de {{ atual.cliente }}. A reserva depende da sua confirmação.</p>
+            </header>
+            <div class="central-carrinho-corpo">
+                {% if catalogo_indisponivel %}
+                    <div class="central-catalogo">
+                        <strong>Catálogo indisponível</strong>
+                        {% if linhas %}
+                        <p class="sub">Os itens continuam no carrinho. Consulte preços e saldo quando o catálogo estiver disponível.</p>
+                        {% else %}
+                        <p class="sub">O carrinho está vazio.</p>
+                        {% endif %}
+                    </div>
+                {% elif linhas %}
+                    <ul class="central-itens">
+                        {% for item in linhas %}
+                        <li>
+                            <h3>{{ item.nome }}</h3>
+                            <div class="central-valores">
+                                <span>{{ item.quantidade }} un. × {{ item.preco_centavos|centavos_real }}</span>
+                                <strong>{{ item.subtotal_centavos|centavos_real }}</strong>
+                            </div>
+                            <p class="sub">Disponível agora: {{ item.disponivel }} un.</p>
+                            {% if item.quantidade > item.disponivel %}<p class="central-estoque">Estoque insuficiente ou produto indisponível.</p>{% endif %}
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    <p class="central-total"><strong>Total</strong><strong>{{ total|centavos_real }}</strong></p>
+                {% else %}
+                    <p class="sub">Nenhum item no carrinho.{% if atual.modo == 'ia' %} Simule um pedido do cliente para montar o rascunho.{% endif %}</p>
+                {% endif %}
+
+                {% if proposta %}
+                    <form method="post" action="{{ destino }}" id="confirmar" class="central-carrinho-acao" data-central-envio="Reservando pedido…">
+                        {{ dados_acao('confirmar') }}
+                        <input type="hidden" name="proposta" value="{{ proposta }}">
+                        <h3>Conferência da proposta</h3>
+                        <label class="central-conferencia">
+                            <input type="checkbox" name="conferido" value="sim" required>
+                            <span>Conferi itens, quantidades, preços e a aceitação do cliente.</span>
+                        </label>
+                        {{ enviar('Confirmar e reservar pedido') }}
+                        <p class="sub">Proposta válida por 10 minutos. O ERP revalida os dados antes de reservar.</p>
+                    </form>
+                {% elif linhas and atual.modo == 'humano' %}
+                    <form method="post" action="{{ destino }}#carrinho" class="central-carrinho-acao"{% if not catalogo_indisponivel %} data-central-envio="Revisando carrinho…"{% endif %}>
+                        {{ dados_acao('revisar_carrinho') }}
+                        <p class="sub">{{ 'Atualize a página quando o catálogo voltar para liberar a revisão.' if catalogo_indisponivel else 'Revise os valores e confirme a aceitação do cliente. Para alterar os itens, devolva o atendimento à IA.' }}</p>
+                        {{ enviar('Revisar carrinho', secundaria=true, indisponivel=catalogo_indisponivel) }}
+                        {% if catalogo_indisponivel %}<a href="{{ url_for('atendimento', cid=atual.id, busca=busca or none) }}">Atualizar página</a>{% endif %}
+                    </form>
+                {% elif linhas and atual.modo == 'aguardando' %}
+                    <p class="sub">Assuma o atendimento para revisar o carrinho.</p>
+                {% elif linhas and not catalogo_indisponivel %}
+                    <p class="sub">Envie uma nova mensagem para revisar o pedido antes de confirmar.</p>
+                {% endif %}
+            </div>
+            <footer class="central-carrinho-rodape">
+                <a href="{{ url_for('pedidos') }}">Ver pedidos reservados</a>
+                <a class="central-voltar" href="#conversa">Voltar à conversa</a>
+            </footer>
+        </section>
+        {% else %}
+        <section class="painel central-vazio">
+            <h2>Selecione ou crie um atendimento</h2>
+            <p class="sub">Cada cliente tem sua própria conversa e seu próprio carrinho.</p>
+        </section>
+        {% endif %}
+    </div>
 </div>
-{% if atual %}<script src="{{ url_for('static', filename='atendimento.js') }}" defer></script>{% endif %}
+<script src="{{ url_for('static', filename='atendimento.js') }}" defer></script>
 {% endblock %}

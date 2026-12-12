@@ -978,6 +978,7 @@ def atendimento():
         if request.method == 'POST':
             # O CSRF global protege esta rota; a versão impede ações em páginas antigas.
             acao = request.form.get('acao')
+            ancora = None
             try:
                 if acao == 'criar':
                     conn.execute('BEGIN IMMEDIATE')
@@ -1025,23 +1026,27 @@ def atendimento():
             except (ValueError, sqlite3.Error) as erro:
                 conn.rollback()
                 flash(str(erro) if isinstance(erro, ValueError) else 'Não foi possível gravar o atendimento. Tente novamente.', 'erro')
-            return redirect(url_for('atendimento', cid=cid) if cid else url_for('atendimento'))
+                ancora = 'conteudo-principal'
+            return redirect(url_for('atendimento', cid=cid or None, busca=busca or None, _anchor=ancora))
         conn.execute('BEGIN')
         lista = central.listar(conn.cursor(), usuario, busca)
         atual = central.carregar(conn.cursor(), usuario, cid) if cid else (central.carregar(conn.cursor(), usuario, lista[0]['id']) if lista else None)
         if cid and atual is None:
             return 'Atendimento não encontrado.', 404
         produtos = {}
+        catalogo_indisponivel = False
         if atual:
             try:
                 produtos = catalogo(conn.cursor())
             except ErroAssistente as erro:
+                catalogo_indisponivel = True
                 flash(str(erro), 'erro')
         linhas = linhas_carrinho(atual['estado'], produtos) if atual else []
         proposta = central.proposta_visivel(atual, produtos) if atual else None
         conn.rollback()
         return render_template('atendimento.html', atendimentos=lista, atual=atual, busca=busca,
-            linhas=linhas, total=sum(i['subtotal_centavos'] for i in linhas), proposta=proposta)
+            linhas=linhas, total=sum(i['subtotal_centavos'] for i in linhas), proposta=proposta,
+            catalogo_indisponivel=catalogo_indisponivel)
     finally:
         conn.close()
 
