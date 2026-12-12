@@ -8,12 +8,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from database import criar_tabelas, conectar
+from isolamento_sqlite import proteger_sqlite
 from models import atendimento as central
-from models.assistente import catalogo
+from models.assistente import ErroAssistente, catalogo
 from models.conversa import responder
 from models.pedido import reservado, criar_pedido
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -31,6 +33,7 @@ class AtendimentoTest(unittest.TestCase):
         self.addCleanup(pasta.cleanup)
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(pasta.name)
+        self.enterContext(proteger_sqlite(pasta.name))
         criar_tabelas()
         self.db = conectar()
         self.addCleanup(self.db.close)
@@ -155,15 +158,75 @@ class AtendimentoTest(unittest.TestCase):
         vazio = env.get_template('atendimento.html').render(atendimentos=[],atual=None,busca='',linhas=[],total=0,proposta=None)
         self.assertIn('Selecione ou crie um atendimento',vazio)
 
-    @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
-    def test_rotas(self):
+    def cliente_http(self, usuario='admin'):
         import importlib
         with patch.dict(os.environ, {'MOTOERP_SECRET_KEY':'teste-local-nao-usar-em-producao'}), contextlib.redirect_stdout(io.StringIO()):
             app = importlib.import_module('app').app
         app.config['TESTING'] = True
         client = app.test_client()
+        if usuario:
+            with client.session_transaction() as sess:
+                sess.update(user=usuario, tipo='admin', csrf='teste-csrf', instancia_login=app.config['INSTANCIA_LOGIN'])
+        return client
+
+    @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
+    def test_busca_permanece_apos_acao_na_conversa(self):
+        client = self.cliente_http()
+        busca = 'Cliente A & Cia'
+        cid = self.criar('admin', busca)
+        pagina = client.get('/atendimento', query_string={'busca': busca}).get_data(as_text=True)
+        self.assertIn('action="/atendimento?busca=Cliente+A+%26+Cia#conversa"', pagina)
+
+        resposta = client.post('/atendimento', query_string={'busca': busca}, data={
+            'acao': 'assumir', 'cid': cid, 'versao': '0', 'csrf': 'teste-csrf',
+        })
+        self.assertEqual(parse_qs(urlsplit(resposta.location).query), {'cid': [cid], 'busca': [busca]})
+        pagina = client.get(resposta.location).get_data(as_text=True)
+        self.assertIn('Devolver à IA', pagina)
+        self.assertNotIn('>Cliente B<', pagina)
+
+    @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
+    def test_carrinho_distingue_catalogo_indisponivel_de_produto_removido(self):
+        client = self.cliente_http()
+        self.analisar(self.a, 'Quero duas', [('a', 2)])
+        with self.db:
+            central.assumir(self.db.cursor(), 'admin', self.a, self.ler(self.a)['versao'])
+            self.db.executemany('INSERT INTO produtos(id,nome,preco,quantidade) VALUES (?,?,1,1)',
+                                [(f'teste-{n}', f'Produto {n}') for n in range(79)])
+
+        pagina = client.get('/atendimento', query_string={'cid': self.a}).get_data(as_text=True)
+        self.assertIn('Catálogo indisponível', pagina)
+        self.assertIn('disabled>Revisar carrinho', pagina)
+        self.assertNotIn('Produto removido do catálogo', pagina)
+        self.assertNotIn('Confirmar e reservar pedido', pagina)
+
+        with self.db:
+            self.db.execute("DELETE FROM produtos WHERE id='a'")
+        pagina = client.get('/atendimento', query_string={'cid': self.a}).get_data(as_text=True)
+        self.assertIn('Produto removido do catálogo', pagina)
+        self.assertNotIn('Catálogo indisponível', pagina)
+        self.assertNotIn('disabled>Revisar carrinho', pagina)
+
+    @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
+    def test_falha_do_ollama_preserva_uma_unica_mensagem(self):
+        client = self.cliente_http()
+        dados = {'acao': 'analisar', 'cid': self.a, 'versao': '0', 'csrf': 'teste-csrf',
+                 'mensagem': 'Tem pastilha para a minha moto?'}
+        with patch('models.assistente.chamar_ollama', side_effect=ErroAssistente('Ollama indisponível.')):
+            pagina = client.post('/atendimento', data=dados, follow_redirects=True).get_data(as_text=True)
+            # Repetir o POST antigo não pode gravar de novo a mensagem recebida.
+            client.post('/atendimento', data=dados)
+        self.assertIn('Ollama indisponível.', pagina)
+        self.assertIn(dados['mensagem'], pagina)
+        self.assertEqual(self.ler(self.a)['estado']['historico'], [
+            {'role': 'cliente', 'texto': dados['mensagem']},
+        ])
+
+    @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
+    def test_rotas(self):
+        client = self.cliente_http(usuario=None)
         self.assertEqual(client.get('/atendimento').status_code,302)
-        with client.session_transaction() as sess: sess.update(user='admin',tipo='admin',csrf='teste-csrf',instancia_login=app.config['INSTANCIA_LOGIN'])
+        client = self.cliente_http()
         self.assertEqual(client.get('/atendimento').status_code,200)
         client.post('/atendimento',data={'acao':'criar','cliente':'Rejeitado','csrf':'errado'})
         self.assertEqual(len(central.listar(self.db.cursor(),'admin')),2)
