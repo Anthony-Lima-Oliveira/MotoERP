@@ -6,6 +6,7 @@
 {% block conteudo %}
 {% set modos = {'ia': 'IA atendendo', 'aguardando': 'Aguardando funcionário', 'humano': 'Atendimento humano'} %}
 {% set autores = {'cliente': 'Cliente', 'assistente': 'Assistente IA', 'funcionario': 'Funcionário', 'sistema': 'Sistema'} %}
+{% set canais = {'local': 'Local', 'whatsapp_simulado': 'WhatsApp simulado'} %}
 {% set destino = url_for('atendimento', busca=busca or none) %}
 {% macro estado(modo) -%}
     <span class="central-status modo-{{ modo }}">{{ modos[modo] }}</span>
@@ -49,6 +50,12 @@
                         <input type="hidden" name="acao" value="criar">
                         <label for="novo-cliente">Identificação do cliente</label>
                         <input id="novo-cliente" name="cliente" maxlength="120" required placeholder="Cliente TESTE A">
+                        <label for="novo-canal">Canal</label>
+                        <select id="novo-canal" name="canal">
+                            {% for codigo, rotulo in canais.items() %}
+                            <option value="{{ codigo }}">{{ rotulo }}</option>
+                            {% endfor %}
+                        </select>
                         {{ enviar('Criar atendimento') }}
                     </form>
                 </details>
@@ -71,6 +78,7 @@
                             <span class="central-resumo">{{ a.ultimo }}</span>
                             {{ estado(a.modo) }}
                             <small class="central-meta">
+                                <span>{{ canais[a.canal] }}</span>
                                 <time datetime="{{ a.atualizado_em|replace(' ', 'T') }}">{{ a.atualizado_em|data_br }}</time>
                                 <span>{{ a.itens }} {{ 'item' if a.itens == 1 else 'itens' }}</span>
                             </small>
@@ -96,6 +104,7 @@
                     <h2 id="conversa-titulo">{{ atual.cliente }}</h2>
                     {{ estado(atual.modo) }}
                 </div>
+                <p class="sub">Canal: {{ canais[atual.estado.get('canal', 'local')] }}</p>
                 {% if atual.modo == 'humano' %}
                     <p class="sub">Você está atendendo. A IA está pausada.</p>
                     <form method="post" action="{{ destino }}#conversa" data-central-envio="Devolvendo à IA…">

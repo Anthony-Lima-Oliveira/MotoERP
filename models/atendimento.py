@@ -34,13 +34,16 @@ def serializar(obj):
     return json.dumps(obj, ensure_ascii=False)
 
 
-def criar_atendimento(c, usuario, cliente):
+def criar_atendimento(c, usuario, cliente, canal='local'):
     cliente = cliente.strip()
     if not 1 <= len(cliente) <= 120:
         raise ErroAtendimento('Informe uma identificação de 1 a 120 caracteres.')
+    if canal not in ('local', 'whatsapp_simulado'):
+        raise ErroAtendimento('Selecione um canal de atendimento válido.')
     cid = secrets.token_urlsafe(24)
+    estado = {**estado_novo(), 'canal': canal}
     c.execute('INSERT INTO atendimentos (id,usuario,cliente,estado,atualizado_em) VALUES (?,?,?,?,?)',
-              (cid, usuario, cliente, serializar(estado_novo()), agora()))
+              (cid, usuario, cliente, serializar(estado), agora()))
     return cid
 
 
@@ -63,7 +66,8 @@ def listar(c, usuario, busca=''):
         estado = json.loads(bruto)
         historico = estado['historico']
         resultado.append(dict(id=cid, cliente=cliente, ultimo=historico[-1]['texto'] if historico else 'Sem mensagens',
-                              itens=len(estado['carrinho']), atualizado_em=atualizado[:16], modo=modo))
+                              itens=len(estado['carrinho']), atualizado_em=atualizado[:16], modo=modo,
+                              canal=estado.get('canal', 'local')))
     return resultado
 
 
