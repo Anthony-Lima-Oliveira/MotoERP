@@ -210,17 +210,86 @@ class AtendimentoTest(unittest.TestCase):
     @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
     def test_falha_do_ollama_preserva_uma_unica_mensagem(self):
         client = self.cliente_http()
-        dados = {'acao': 'analisar', 'cid': self.a, 'versao': '0', 'csrf': 'teste-csrf',
-                 'mensagem': 'Tem pastilha para a minha moto?'}
-        with patch('models.assistente.chamar_ollama', side_effect=ErroAssistente('Ollama indisponível.')):
-            pagina = client.post('/atendimento', data=dados, follow_redirects=True).get_data(as_text=True)
-            # Repetir o POST antigo não pode gravar de novo a mensagem recebida.
-            client.post('/atendimento', data=dados)
-        self.assertIn('Ollama indisponível.', pagina)
-        self.assertIn(dados['mensagem'], pagina)
-        self.assertEqual(self.ler(self.a)['estado']['historico'], [
-            {'role': 'cliente', 'texto': dados['mensagem']},
-        ])
+        for canal in ('local', 'whatsapp_simulado'):
+            with self.subTest(canal=canal):
+                criacao = client.post('/atendimento', data={
+                    'acao': 'criar', 'cliente': 'Cliente Fictício', 'canal': canal, 'csrf': 'teste-csrf',
+                })
+                cid = parse_qs(urlsplit(criacao.location).query)['cid'][0]
+                dados = {'acao': 'analisar', 'cid': cid, 'versao': '0', 'csrf': 'teste-csrf',
+                         'mensagem': 'Tem pastilha para a minha moto?'}
+                with patch('models.assistente.chamar_ollama', side_effect=ErroAssistente('Ollama indisponível.')):
+                    pagina = client.post('/atendimento', data=dados, follow_redirects=True).get_data(as_text=True)
+                    # Repetir o POST antigo não pode gravar de novo a mensagem recebida.
+                    client.post('/atendimento', data=dados)
+                self.assertIn('Ollama indisponível.', pagina)
+                self.assertIn(dados['mensagem'], pagina)
+                self.assertEqual(self.ler(cid)['estado']['historico'], [
+                    {'role': 'cliente', 'texto': dados['mensagem']},
+                ])
+
+    @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
+    def test_whatsapp_simulado_consulta_preco_e_saldo_disponivel(self):
+        with self.db:
+            criar_pedido(self.db.cursor(), 'Outra cliente', [('a', 2)], 'admin')
+        client = self.cliente_http()
+        pagina = client.get('/atendimento').get_data(as_text=True)
+        self.assertTrue('name="canal"' in pagina, 'O formulário deve oferecer a escolha de canal.')
+
+        criacao = client.post('/atendimento', data={
+            'acao': 'criar', 'cliente': 'Cliente Fictício',
+            'canal': 'whatsapp_simulado', 'csrf': 'teste-csrf',
+        })
+        cid = parse_qs(urlsplit(criacao.location).query)['cid'][0]
+        with patch('models.assistente.chamar_ollama', return_value={
+            'intencao': 'consulta', 'itens': [{'id': 'a', 'quantidade': 0}],
+        }) as ollama:
+            client.post('/atendimento', data={
+                'acao': 'analisar', 'cid': cid, 'versao': '0',
+                'mensagem': 'Tem pastilha?', 'csrf': 'teste-csrf',
+            })
+
+        self.assertEqual(ollama.call_args.args[2], {'historico': [], 'carrinho': [], 'foco': []})
+        pagina = client.get(criacao.location).get_data(as_text=True)
+        self.assertIn('Canal: WhatsApp simulado', pagina)
+        self.assertIn('Tem pastilha?', pagina)
+        self.assertIn('Pastilha: R$ 35,00 cada, 5 disponíveis', pagina)
+        self.assertNotIn('Confirmar e reservar pedido', pagina)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM pedidos').fetchone()[0], 1)
+        self.assertEqual(self.db.execute('SELECT quantidade FROM produtos WHERE id=?', ('a',)).fetchone()[0], 7)
+
+    @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
+    def test_whatsapp_simulado_rejeita_canal_e_mensagens_invalidos(self):
+        client = self.cliente_http()
+        dados = {'acao': 'criar', 'cliente': 'Cliente Fictício', 'csrf': 'teste-csrf'}
+        invalido = client.post('/atendimento', data={**dados, 'canal': 'externo'}, follow_redirects=True)
+        self.assertIn('Selecione um canal de atendimento válido.', invalido.get_data(as_text=True))
+        self.assertNotIn('Cliente Fictício', invalido.get_data(as_text=True))
+
+        criacao = client.post('/atendimento', data={**dados, 'canal': 'whatsapp_simulado'})
+        cid = parse_qs(urlsplit(criacao.location).query)['cid'][0]
+        for mensagem in ('   ', 'a' * 1001):
+            with self.subTest(tamanho=len(mensagem)), patch(
+                'models.assistente.chamar_ollama', side_effect=AssertionError('Ollama chamado para texto inválido'),
+            ):
+                resposta = client.post('/atendimento', data={
+                    'acao': 'analisar', 'cid': cid, 'versao': '0',
+                    'mensagem': mensagem, 'csrf': 'teste-csrf',
+                }, follow_redirects=True)
+                self.assertIn('Digite uma mensagem de 1 a 1000 caracteres.', resposta.get_data(as_text=True))
+        self.assertIn('Nenhuma mensagem ainda.', client.get(criacao.location).get_data(as_text=True))
+
+    @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
+    def test_atendimento_antigo_sem_canal_aparece_como_local(self):
+        with self.db:
+            self.db.execute('UPDATE atendimentos SET estado=? WHERE id=?', (
+                '{"historico":[{"role":"cliente","texto":"Olá, preciso de ajuda."}],"carrinho":[],"foco":[]}',
+                self.a,
+            ))
+        client = self.cliente_http()
+        pagina = client.get('/atendimento', query_string={'cid': self.a}).get_data(as_text=True)
+        self.assertIn('Canal: Local', pagina)
+        self.assertIn('Olá, preciso de ajuda.', pagina)
 
     @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
     def test_rotas(self):

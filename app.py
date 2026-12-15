@@ -982,7 +982,10 @@ def atendimento():
             try:
                 if acao == 'criar':
                     conn.execute('BEGIN IMMEDIATE')
-                    cid = central.criar_atendimento(conn.cursor(), usuario, request.form.get('cliente', ''))
+                    cid = central.criar_atendimento(
+                        conn.cursor(), usuario, request.form.get('cliente', ''),
+                        canal=request.form.get('canal', 'local'),
+                    )
                     conn.commit()
                     flash('Atendimento criado.', 'ok')
                 elif acao == 'analisar':

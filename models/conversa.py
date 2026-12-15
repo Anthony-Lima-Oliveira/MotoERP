@@ -28,6 +28,7 @@ def responder(mensagem, produtos, estado, modelo=None):
         raise ErroAssistente('Digite uma mensagem de 1 a 1000 caracteres.')
     # O histórico enviado ao modelo é pequeno; não contém comandos executáveis.
     contexto = {**estado, 'historico': estado['historico'][-8:]}
+    contexto.pop('canal', None)
     resultado = interpretar(mensagem, produtos, modelo=modelo, contexto=contexto)
     itens = resultado['itens']; intencao = resultado['intencao']
     estado = json.loads(json.dumps(estado))
