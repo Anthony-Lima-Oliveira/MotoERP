@@ -228,7 +228,8 @@
     background: color-mix(in srgb, var(--alerta) 12%, var(--campo));
 }
 
-.central-status.modo-humano {
+.central-status.modo-humano,
+.central-status.modo-leitura {
     color: var(--azul-claro);
     background: color-mix(in srgb, var(--azul-claro) 12%, var(--campo));
 }
@@ -252,6 +253,11 @@
     overflow: auto;
     scrollbar-gutter: stable;
     background: var(--asfalto);
+}
+
+.central-mensagens:last-child {
+    border-bottom-left-radius: inherit;
+    border-bottom-right-radius: inherit;
 }
 
 .central-mensagens ol,

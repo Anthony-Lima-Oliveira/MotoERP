@@ -1,4 +1,4 @@
-"""Atendimentos locais independentes. Escritas feitas em transações curtas."""
+"""Atendimentos independentes. Escritas feitas em transações curtas."""
 import json
 import secrets
 import re
@@ -40,11 +40,26 @@ def criar_atendimento(c, usuario, cliente, canal='local'):
         raise ErroAtendimento('Informe uma identificação de 1 a 120 caracteres.')
     if canal not in ('local', 'whatsapp_simulado'):
         raise ErroAtendimento('Selecione um canal de atendimento válido.')
+    return _inserir_atendimento(c, usuario, cliente, canal, 'ia')
+
+
+def criar_whatsapp_oficial(c, usuario, telefone):
+    final = telefone[-4:] if telefone and telefone.isdecimal() and len(telefone) > 4 else None
+    cliente = f'Cliente •••• {final}' if final else f'Cliente {secrets.token_hex(3).upper()}'
+    return _inserir_atendimento(c, usuario, cliente, 'whatsapp_oficial', 'aguardando')
+
+
+def _inserir_atendimento(c, usuario, cliente, canal, modo):
     cid = secrets.token_urlsafe(24)
     estado = {**estado_novo(), 'canal': canal}
-    c.execute('INSERT INTO atendimentos (id,usuario,cliente,estado,atualizado_em) VALUES (?,?,?,?,?)',
-              (cid, usuario, cliente, serializar(estado), agora()))
+    c.execute('INSERT INTO atendimentos (id,usuario,cliente,estado,atualizado_em,modo) VALUES (?,?,?,?,?,?)',
+              (cid, usuario, cliente, serializar(estado), agora(), modo))
     return cid
+
+
+def registrar_recebimento(c, cid):
+    c.execute('''UPDATE atendimentos SET versao=versao+1, atualizado_em=?, proposta=NULL
+                 WHERE id=?''', (agora(), cid))
 
 
 def carregar(c, usuario, cid):
@@ -52,20 +67,30 @@ def carregar(c, usuario, cid):
                     (cid, usuario)).fetchone()
     if row is None:
         return None
-    return dict(id=row[0], cliente=row[1], versao=row[2], estado=json.loads(row[3]),
+    estado = json.loads(row[3])
+    if estado.get('canal') == 'whatsapp_oficial':
+        # O histórico oficial fica na tabela de entrada, sem o corte de contexto da IA.
+        mensagens = c.execute('''SELECT texto FROM whatsapp_mensagens_recebidas
+            WHERE atendimento_id=? ORDER BY rowid''', (cid,))
+        estado['historico'] = [dict(role='cliente', texto=texto) for texto, in mensagens]
+    return dict(id=row[0], cliente=row[1], versao=row[2], estado=estado,
                 proposta=json.loads(row[4]) if row[4] else None, atualizado_em=row[5], modo=row[6])
 
 
 def listar(c, usuario, busca=''):
     # Busca por texto literal (sem curingas). Limite apenas da lista, não do armazenamento.
-    rows = c.execute('''SELECT id,cliente,estado,atualizado_em,modo FROM atendimentos
+    rows = c.execute('''SELECT id,cliente,estado,atualizado_em,modo,
+        (SELECT substr(texto,1,160) FROM whatsapp_mensagens_recebidas
+         WHERE atendimento_id=atendimentos.id ORDER BY rowid DESC LIMIT 1)
+        FROM atendimentos
         WHERE usuario=? AND instr(lower(cliente),lower(?))>0
         ORDER BY atualizado_em DESC,id LIMIT 100''', (usuario, busca)).fetchall()
     resultado = []
-    for cid, cliente, bruto, atualizado, modo in rows:
+    for cid, cliente, bruto, atualizado, modo, recebida in rows:
         estado = json.loads(bruto)
         historico = estado['historico']
-        resultado.append(dict(id=cid, cliente=cliente, ultimo=historico[-1]['texto'] if historico else 'Sem mensagens',
+        ultimo = historico[-1]['texto'] if historico else 'Sem mensagens'
+        resultado.append(dict(id=cid, cliente=cliente, ultimo=recebida if recebida is not None else ultimo,
                               itens=len(estado['carrinho']), atualizado_em=atualizado[:16], modo=modo,
                               canal=estado.get('canal', 'local')))
     return resultado
@@ -75,6 +100,8 @@ def exigir_atual(c, usuario, cid, versao):
     atual = carregar(c, usuario, cid)
     if atual is None or atual['versao'] != versao:
         raise ErroAtendimento('A conversa mudou ou não está disponível. Atualize a página.')
+    if atual['estado'].get('canal') == 'whatsapp_oficial':
+        raise ErroAtendimento('O WhatsApp oficial está disponível somente para leitura.')
     return atual
 
 
@@ -205,9 +232,9 @@ def proposta_visivel(atendimento, produtos):
 
 def confirmar(c, usuario, cid, versao, token, conferido):
     """Chamar em BEGIN IMMEDIATE. Pedido, confirmação e limpeza do carrinho são atômicos."""
-    atual = carregar(c, usuario, cid)
-    r = atual['proposta'] if atual else None
-    if (not atual or atual['modo'] == 'aguardando' or atual['versao'] != versao or not r or r['versao'] != versao
+    atual = exigir_atual(c, usuario, cid, versao)
+    r = atual['proposta']
+    if (atual['modo'] == 'aguardando' or not r or r['versao'] != versao
             or r['expira'] < time.time() or not conferido
             or not secrets.compare_digest(r['token'].encode(), token.encode())):
         raise ErroAtendimento('Proposta inválida, expirada ou não conferida. Analise novamente.')

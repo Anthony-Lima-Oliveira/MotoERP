@@ -6,10 +6,16 @@
 {% block conteudo %}
 {% set modos = {'ia': 'IA atendendo', 'aguardando': 'Aguardando funcionário', 'humano': 'Atendimento humano'} %}
 {% set autores = {'cliente': 'Cliente', 'assistente': 'Assistente IA', 'funcionario': 'Funcionário', 'sistema': 'Sistema'} %}
-{% set canais = {'local': 'Local', 'whatsapp_simulado': 'WhatsApp simulado'} %}
+{% set canais = {'local': 'Local', 'whatsapp_simulado': 'WhatsApp simulado', 'whatsapp_oficial': 'WhatsApp oficial'} %}
+{% set canal = atual.estado.get('canal', 'local') if atual else none %}
+{% set oficial = canal == 'whatsapp_oficial' %}
 {% set destino = url_for('atendimento', busca=busca or none) %}
-{% macro estado(modo) -%}
+{% macro estado(modo, canal) -%}
+    {% if canal == 'whatsapp_oficial' %}
+    <span class="central-status modo-leitura">Somente leitura</span>
+    {% else %}
     <span class="central-status modo-{{ modo }}">{{ modos[modo] }}</span>
+    {% endif %}
 {%- endmacro %}
 {% macro dados_acao(acao) %}
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
@@ -27,7 +33,7 @@
     <header class="cabecalho central-cabecalho">
         <div>
             <h1>Central de Atendimento</h1>
-            <p class="sub">Atendimento local com Ollama (Qwen3 4B). Use identificações fictícias neste ambiente de teste.</p>
+            <p class="sub">Use identificações fictícias nas conversas locais e simuladas.</p>
         </div>
     </header>
 
@@ -52,8 +58,8 @@
                         <input id="novo-cliente" name="cliente" maxlength="120" required placeholder="Cliente TESTE A">
                         <label for="novo-canal">Canal</label>
                         <select id="novo-canal" name="canal">
-                            {% for codigo, rotulo in canais.items() %}
-                            <option value="{{ codigo }}">{{ rotulo }}</option>
+                            {% for codigo in ('local', 'whatsapp_simulado') %}
+                            <option value="{{ codigo }}">{{ canais[codigo] }}</option>
                             {% endfor %}
                         </select>
                         {{ enviar('Criar atendimento') }}
@@ -76,7 +82,7 @@
                         <a class="central-conversa" href="{{ url_for('atendimento', cid=a.id, busca=busca or none, _anchor='conversa') }}"{% if atual and atual.id == a.id %} aria-current="page"{% endif %}>
                             <strong>{{ a.cliente }}</strong>
                             <span class="central-resumo">{{ a.ultimo }}</span>
-                            {{ estado(a.modo) }}
+                            {{ estado(a.modo, a.canal) }}
                             <small class="central-meta">
                                 <span>{{ canais[a.canal] }}</span>
                                 <time datetime="{{ a.atualizado_em|replace(' ', 'T') }}">{{ a.atualizado_em|data_br }}</time>
@@ -89,7 +95,7 @@
             </nav>
             <p class="central-limite sub">Até 100 resultados recentes</p>
             {% else %}
-            <p class="central-limite sub">{{ 'Nenhuma conversa corresponde à busca.' if busca else 'Seus atendimentos aparecem aqui depois que você criar a primeira conversa.' }}</p>
+            <p class="central-limite sub">{{ 'Nenhuma conversa corresponde à busca.' if busca else 'Suas conversas criadas ou recebidas aparecem aqui.' }}</p>
             {% endif %}
         </aside>
 
@@ -102,10 +108,12 @@
                 </nav>
                 <div class="central-chat-titulo">
                     <h2 id="conversa-titulo">{{ atual.cliente }}</h2>
-                    {{ estado(atual.modo) }}
+                    {{ estado(atual.modo, canal) }}
                 </div>
-                <p class="sub">Canal: {{ canais[atual.estado.get('canal', 'local')] }}</p>
-                {% if atual.modo == 'humano' %}
+                <p class="sub">Canal: {{ canais[canal] }}</p>
+                {% if oficial %}
+                    <p class="sub">Aqui você pode consultar as mensagens recebidas. O envio de respostas está desativado.</p>
+                {% elif atual.modo == 'humano' %}
                     <p class="sub">Você está atendendo. A IA está pausada.</p>
                     <form method="post" action="{{ destino }}#conversa" data-central-envio="Devolvendo à IA…">
                         {{ dados_acao('devolver_ia') }}
@@ -133,11 +141,12 @@
                 {% else %}
                 <div class="central-sem-mensagens">
                     <strong>Nenhuma mensagem ainda.</strong>
-                    <p class="sub">Simule uma mensagem do cliente para começar. Ex.: “Tem capacete LS2?”</p>
+                    {% if not oficial %}<p class="sub">Simule uma mensagem do cliente para começar. Ex.: “Tem capacete LS2?”</p>{% endif %}
                 </div>
                 {% endif %}
             </div>
 
+            {% if not oficial %}
             <div class="central-compositor">
                 {% if atual.modo == 'humano' %}
                 <form method="post" action="{{ destino }}#conversa" id="resposta-humana" data-central-envio="Enviando resposta…">
@@ -157,12 +166,13 @@
                 </form>
                 {% if atual.modo == 'humano' %}</details>{% endif %}
             </div>
+            {% endif %}
         </section>
 
         <section class="painel central-carrinho" id="carrinho" aria-labelledby="carrinho-titulo" tabindex="-1">
             <header class="central-painel-cabecalho">
                 <h2 id="carrinho-titulo">Carrinho</h2>
-                <p class="sub">Rascunho de {{ atual.cliente }}. A reserva depende da sua confirmação.</p>
+                <p class="sub">Rascunho de {{ atual.cliente }}.{% if not oficial %} A reserva depende da sua confirmação.{% endif %}</p>
             </header>
             <div class="central-carrinho-corpo">
                 {% if catalogo_indisponivel %}
@@ -193,7 +203,9 @@
                     <p class="sub">Nenhum item no carrinho.{% if atual.modo == 'ia' %} Simule um pedido do cliente para montar o rascunho.{% endif %}</p>
                 {% endif %}
 
-                {% if proposta %}
+                {% if oficial %}
+                    <p class="sub">As mensagens recebidas não alteram o carrinho nem reservam produtos.</p>
+                {% elif proposta %}
                     <form method="post" action="{{ destino }}" id="confirmar" class="central-carrinho-acao" data-central-envio="Reservando pedido…">
                         {{ dados_acao('confirmar') }}
                         <input type="hidden" name="proposta" value="{{ proposta }}">

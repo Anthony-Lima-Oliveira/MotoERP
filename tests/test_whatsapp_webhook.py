@@ -27,36 +27,27 @@ TELEFONE = '5500000000000'
 HORARIO_WHATSAPP = '1760000000'
 
 
-class WhatsAppWebhookTest(unittest.TestCase):
+class AmbienteWhatsApp(unittest.TestCase):
     def setUp(self):
         self.enterContext(ambiente_sqlite_temporario())
-        self.enterContext(patch.dict(os.environ, CONFIGURACAO))
+        self.enterContext(patch.dict(os.environ, CONFIGURACAO, WHATSAPP_OPERADOR=''))
         with contextlib.redirect_stdout(io.StringIO()):
             self.modulo = importlib.import_module('app')
         # Outra suíte pode já ter importado o app em seu próprio banco temporário.
         self.modulo.criar_tabelas()
         self.client = self.modulo.app.test_client()
 
+    def configurar_operadores(self, conn, responsavel, *outros):
+        self.modulo.seguranca.criar_tabela_usuarios(conn)
+        with conn:
+            conn.executemany("INSERT INTO usuarios(usuario, senha_hash, tipo) VALUES (?, '', 'operador')",
+                             [(nome,) for nome in (responsavel, *outros)])
+        os.environ['WHATSAPP_OPERADOR'] = responsavel
+
     def verificar(self, token=CONFIGURACAO['WHATSAPP_VERIFY_TOKEN'], modo='subscribe', desafio='003421'):
         return self.client.get(WEBHOOK, query_string={
             'hub.mode': modo, 'hub.verify_token': token, 'hub.challenge': desafio,
         })
-
-    def test_verifica_token_e_devolve_desafio_exato(self):
-        resposta = self.verificar()
-        self.assertEqual((resposta.status_code, resposta.get_data()), (200, b'003421'))
-        self.assertEqual(resposta.mimetype, 'text/plain')
-
-    def test_rejeita_token_e_modo_incorretos(self):
-        self.assertEqual(self.verificar(token='incorreto').status_code, 403)
-        self.assertEqual(self.verificar(modo='unsubscribe').status_code, 403)
-        self.assertEqual(self.verificar(desafio='').status_code, 403)
-
-    def test_sem_configuracao_falha_fechado(self):
-        for variavel in CONFIGURACAO:
-            with self.subTest(variavel=variavel), patch.dict(os.environ, {variavel: ''}):
-                self.assertEqual(self.verificar().status_code, 503)
-                self.assertEqual(self.client.post(WEBHOOK).status_code, 503)
 
     def corpo(self, mensagens=(), **valor):
         evento = {
@@ -95,6 +86,24 @@ class WhatsAppWebhookTest(unittest.TestCase):
         with contextlib.closing(self.modulo.conectar()) as conn:
             return conn.execute('''SELECT numero_id, mensagem_id, bsuid, telefone, texto, timestamp_whatsapp
                 FROM whatsapp_mensagens_recebidas ORDER BY mensagem_id''').fetchall()
+
+
+class WhatsAppWebhookTest(AmbienteWhatsApp):
+    def test_verifica_token_e_devolve_desafio_exato(self):
+        resposta = self.verificar()
+        self.assertEqual((resposta.status_code, resposta.get_data()), (200, b'003421'))
+        self.assertEqual(resposta.mimetype, 'text/plain')
+
+    def test_rejeita_token_e_modo_incorretos(self):
+        self.assertEqual(self.verificar(token='incorreto').status_code, 403)
+        self.assertEqual(self.verificar(modo='unsubscribe').status_code, 403)
+        self.assertEqual(self.verificar(desafio='').status_code, 403)
+
+    def test_sem_configuracao_falha_fechado(self):
+        for variavel in CONFIGURACAO:
+            with self.subTest(variavel=variavel), patch.dict(os.environ, {variavel: ''}):
+                self.assertEqual(self.verificar().status_code, 503)
+                self.assertEqual(self.client.post(WEBHOOK).status_code, 503)
 
     def test_assinatura_valida_sobre_o_corpo_original(self):
         corpo = self.corpo(statuses=[{'id': 'wamid.saida', 'status': 'delivered'}])
@@ -206,6 +215,7 @@ class WhatsAppWebhookTest(unittest.TestCase):
 
     def test_webhook_com_cookie_do_erp_nao_altera_pedidos_reservas_ou_estoque(self):
         with contextlib.closing(self.modulo.conectar()) as conn:
+            self.configurar_operadores(conn, 'responsavel')
             c = conn.cursor()
             with conn:
                 c.execute('BEGIN IMMEDIATE')
@@ -232,4 +242,5 @@ class WhatsAppWebhookTest(unittest.TestCase):
                 self.assertEqual(self.enviar(corpo).status_code, 200)
             ollama.assert_not_called()
             self.assertEqual(estado_erp(), antes)
+            self.assertEqual(c.execute('SELECT usuario FROM atendimentos').fetchall(), [('responsavel',)])
             self.assertEqual(len(self.recebidas()), 1)
