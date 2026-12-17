@@ -1,10 +1,13 @@
-from flask import Flask, render_template, request, redirect, session, flash, url_for, jsonify
+from flask import Flask, Response, render_template, request, redirect, session, flash, url_for, jsonify
+from contextlib import closing
 from functools import wraps
+import hmac
 import math
 import json
 from models.conversa import estado_novo, linhas_carrinho, responder
 from models import atendimento as central
 from models import notificacao
+from models.whatsapp import extrair_mensagens, gravar_mensagens
 import secrets
 import time
 from models.assistente import catalogo, interpretar, centavos, ErroAssistente
@@ -46,8 +49,9 @@ LIMITE_HISTORICO = 300
 COLUNAS_PRODUTO = "id, nome, preco, quantidade, custo, estoque_minimo, categoria"
 
 # ---------------- SEGURANÇA DAS REQUISIÇÕES ----------------
-# /pedidos e /assistente têm a própria verificação (token próprio); o login não tem sessão ainda.
-ROTAS_COM_CSRF_PROPRIO = {"pedidos", "assistente", "login"}
+# O webhook verifica a assinatura da Meta; o login ainda não tem sessão.
+# /pedidos e /assistente verificam o próprio token.
+ROTAS_COM_CSRF_PROPRIO = {"pedidos", "assistente", "login", "webhook_whatsapp"}
 
 
 def csrf_token():
@@ -72,7 +76,7 @@ def validar_sessao_da_execucao():
 @app.before_request
 def expirar_reservas_ao_acessar():
     # Revalida ao usar o ERP, inclusive depois de ele ficar desligado.
-    if 'user' not in session:
+    if request.endpoint == 'webhook_whatsapp' or 'user' not in session:
         return None
     conn = conectar()
     try:
@@ -1052,6 +1056,50 @@ def atendimento():
             catalogo_indisponivel=catalogo_indisponivel)
     finally:
         conn.close()
+
+
+@app.route('/webhooks/whatsapp', methods=['GET', 'POST'])
+def webhook_whatsapp():
+    token = os.environ.get('WHATSAPP_VERIFY_TOKEN', '')
+    segredo = os.environ.get('WHATSAPP_APP_SECRET', '')
+    waba_id = os.environ.get('WHATSAPP_WABA_ID', '')
+    numero_id = os.environ.get('WHATSAPP_PHONE_NUMBER_ID', '')
+    if not all(valor.strip() for valor in (token, segredo, waba_id, numero_id)):
+        return '', 503
+
+    if request.method != 'POST':
+        recebido = request.args.get('hub.verify_token', '')
+        desafio = request.args.get('hub.challenge', '')
+        if (request.args.get('hub.mode') != 'subscribe' or not desafio
+                or not secrets.compare_digest(token.encode(), recebido.encode())):
+            return '', 403
+        return Response(desafio, mimetype='text/plain')
+
+    assinatura = request.headers.get('X-Hub-Signature-256', '')
+    if len(assinatura) != 71 or not assinatura.startswith('sha256='):
+        return '', 403
+
+    limite = 3 * 1024 * 1024
+    corpo = request.stream.read(limite + 1)
+    if len(corpo) > limite:
+        return '', 413
+    calculada = 'sha256=' + hmac.digest(segredo.encode(), corpo, 'sha256').hex()
+    if not secrets.compare_digest(calculada.encode(), assinatura.encode()):
+        return '', 403
+
+    try:
+        mensagens = list(extrair_mensagens(json.loads(corpo), waba_id, numero_id))
+    except (ValueError, RecursionError):
+        return '', 400
+
+    if mensagens:
+        try:
+            with closing(conectar()) as conn, conn:
+                gravar_mensagens(conn, mensagens)
+        except sqlite3.Error:
+            app.logger.warning('Falha ao persistir lote recebido pelo webhook do WhatsApp.')
+            return '', 503
+    return '', 200
 
 
 if __name__ == "__main__":
