@@ -55,6 +55,10 @@ def criar_tabelas():
     criar_tabelas_vendas(cursor)
     criar_tabelas_atendimento(cursor)
     criar_tabelas_whatsapp(cursor)
+    adicionar_coluna(cursor, "whatsapp_mensagens_recebidas", "atendimento_id",
+                     "TEXT REFERENCES whatsapp_conversas(atendimento_id)")
+    cursor.execute("""CREATE INDEX IF NOT EXISTS idx_whatsapp_atendimento
+                      ON whatsapp_mensagens_recebidas(atendimento_id)""")
     cursor.execute("CREATE TABLE IF NOT EXISTS assistente_confirmacoes (token TEXT PRIMARY KEY, pedido_id INTEGER NOT NULL REFERENCES pedidos(id))")
     cursor.execute("CREATE TABLE IF NOT EXISTS assistente_conversas (id TEXT PRIMARY KEY, usuario TEXT NOT NULL, versao INTEGER NOT NULL, estado TEXT NOT NULL)")
     criar_tabelas_notificacoes(cursor)

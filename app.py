@@ -7,7 +7,7 @@ import json
 from models.conversa import estado_novo, linhas_carrinho, responder
 from models import atendimento as central
 from models import notificacao
-from models.whatsapp import extrair_mensagens, gravar_mensagens
+from models.whatsapp import extrair_mensagens, gravar_mensagens, vincular_pendentes
 import secrets
 import time
 from models.assistente import catalogo, interpretar, centavos, ErroAssistente
@@ -32,10 +32,23 @@ app.config.update(
     INSTANCIA_LOGIN=secrets.token_urlsafe(32),
 )
 
+
+def integrar_whatsapp(conn, numero_id, mensagens=()):
+    """Uma transação para a entrega e para a recuperação ao iniciar o ERP."""
+    operador = os.environ.get('WHATSAPP_OPERADOR', '').strip()
+    if not numero_id or not (mensagens or operador):
+        return
+    with conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if mensagens:
+            gravar_mensagens(conn, mensagens)
+        vincular_pendentes(conn, numero_id, operador)
+
+
 criar_tabelas()
-_conn_inicial = conectar()
-seguranca.garantir_usuarios(_conn_inicial)
-_conn_inicial.close()
+with closing(conectar()) as _conn_inicial:
+    seguranca.garantir_usuarios(_conn_inicial)
+    integrar_whatsapp(_conn_inicial, os.environ.get('WHATSAPP_PHONE_NUMBER_ID'))
 
 # Estoque mínimo sugerido ao cadastrar um produto novo.
 # (Cada produto tem o seu próprio mínimo, que dá para mudar ao editar.)
@@ -970,7 +983,7 @@ def assistente():
     return render_template('assistente.html',csrf=token,versao=versao,historico=estado['historico'],linhas=linhas,total=sum(i['subtotal_centavos'] for i in linhas),proposta=proposta)
 
 
-# ---------------- CENTRAL DE ATENDIMENTO (LOCAL) ----------------
+# ---------------- CENTRAL DE ATENDIMENTO ----------------
 @app.route('/atendimento', methods=['GET', 'POST'])
 @login_required
 def atendimento():
@@ -1094,8 +1107,8 @@ def webhook_whatsapp():
 
     if mensagens:
         try:
-            with closing(conectar()) as conn, conn:
-                gravar_mensagens(conn, mensagens)
+            with closing(conectar()) as conn:
+                integrar_whatsapp(conn, numero_id, mensagens)
         except sqlite3.Error:
             app.logger.warning('Falha ao persistir lote recebido pelo webhook do WhatsApp.')
             return '', 503
