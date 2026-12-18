@@ -14,22 +14,17 @@ from models.assistente import catalogo, interpretar, centavos, ErroAssistente
 from models.pedido import ATIVOS, reservado, reservas_por_produto, criar_pedido, mudar_status, TRANSICOES, expirar_reservas, RESPONSAVEL_EXPIRACAO, PRAZO_RESERVA_HORAS
 import sqlite3
 import unicodedata
-from database import criar_tabelas, conectar
+from database import BancoNaoPreparado, caminho_banco, criar_tabelas, conectar as abrir_banco, validar_banco
 from datetime import date, datetime, timedelta
 import os
 import seguranca
 from models.venda import em_centavos, registrar_balcao, consultar_vendas, faturamento_diario, intervalo_periodo
 
 app = Flask(__name__)
-app.secret_key = seguranca.chave_secreta()
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
-    # O servidor local usa um processo. Cada execução recebe um identificador
-    # novo para invalidar logins anteriores sem trocar a chave persistente.
-    # Um futuro servidor com vários workers precisará compartilhar esse estado.
-    INSTANCIA_LOGIN=secrets.token_urlsafe(32),
 )
 
 
@@ -45,10 +40,21 @@ def integrar_whatsapp(conn, numero_id, mensagens=()):
         vincular_pendentes(conn, numero_id, operador)
 
 
-criar_tabelas()
-with closing(conectar()) as _conn_inicial:
-    seguranca.garantir_usuarios(_conn_inicial)
-    integrar_whatsapp(_conn_inicial, os.environ.get('WHATSAPP_PHONE_NUMBER_ID'))
+def inicializar():
+    """Ponto de entrada operacional para o terminal e servidores WSGI."""
+    app.config.pop('BANCO_VALIDADO', None)
+    destino = validar_banco()
+    app.secret_key = seguranca.chave_secreta()
+    with closing(abrir_banco(destino)) as conn:
+        integrar_whatsapp(conn, os.environ.get('WHATSAPP_PHONE_NUMBER_ID'))
+    # Cada início invalida sessões anteriores, mesmo com a mesma chave persistente.
+    app.config.update(INSTANCIA_LOGIN=secrets.token_urlsafe(32), BANCO_VALIDADO=destino)
+    return app
+
+
+def conectar():
+    return abrir_banco(app.config['BANCO_VALIDADO'])
+
 
 # Estoque mínimo sugerido ao cadastrar um produto novo.
 # (Cada produto tem o seu próprio mínimo, que dá para mudar ao editar.)
@@ -80,6 +86,8 @@ app.jinja_env.globals["csrf_token"] = csrf_token
 @app.before_request
 def validar_sessao_da_execucao():
     """Um login só vale na execução em que a senha foi conferida."""
+    if 'BANCO_VALIDADO' not in app.config:
+        return 'MotoERP não inicializado. Execute py app.py ou use app:inicializar() no WSGI.', 503
     if "user" in session and session.get("instancia_login") != app.config["INSTANCIA_LOGIN"]:
         session.clear()
     # As proteções das rotas e do CSRF continuam tratando a requisição sem login.
@@ -1115,7 +1123,27 @@ def webhook_whatsapp():
     return '', 200
 
 
-if __name__ == "__main__":
+def main():
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser(description='MotoERP', allow_abbrev=False)
+    parser.add_argument('--preparar-banco', action='store_true',
+                        help='Criar ou migrar o banco e preparar os usuários, sem iniciar o servidor.')
+    args = parser.parse_args()
+    try:
+        if args.preparar_banco:
+            senhas = criar_tabelas(com_usuarios=True)
+            if senhas:
+                seguranca.exibir_senhas_iniciais(senhas)
+            print(f'Banco preparado em {caminho_banco()}.')
+            return
+        inicializar()
+    except (BancoNaoPreparado, ValueError, sqlite3.Error, OSError) as erro:
+        raise SystemExit(f'MotoERP não iniciado. {erro}') from None
     # Só abre para este computador. Para ligar o modo de depuração (só em desenvolvimento):
     # defina MOTOERP_DEBUG=1 antes de rodar.
     app.run(host="127.0.0.1", debug=os.environ.get("MOTOERP_DEBUG") == "1")
+
+
+if __name__ == "__main__":
+    main()

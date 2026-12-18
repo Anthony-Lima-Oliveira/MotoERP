@@ -1,15 +1,13 @@
 """Testes do sino: migração, transações, leitura individual e rotas."""
 import contextlib
-import io
-import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from isolamento_sqlite import ambiente_sqlite_temporario, iniciar_app_teste
 from database import conectar, criar_tabelas
 from models.pedido import criar_pedido, mudar_status
 from models.notificacao import consultar, marcar_lida
@@ -26,10 +24,7 @@ except ImportError:
 
 class NotificacaoTest(unittest.TestCase):
     def setUp(self):
-        pasta = tempfile.TemporaryDirectory()
-        self.addCleanup(pasta.cleanup)
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(pasta.name)
+        self.enterContext(ambiente_sqlite_temporario())
         criar_tabelas()
         self.db = conectar()
         self.addCleanup(self.db.close)
@@ -132,9 +127,7 @@ class NotificacaoTest(unittest.TestCase):
 
     @unittest.skipUnless(TEM_FLASK,'Flask indisponível: teste HTTP não executado')
     def test_rotas_autenticacao_csrf_e_leitura(self):
-        import importlib
-        with patch.dict(os.environ, {'MOTOERP_SECRET_KEY':'teste-local-nao-usar-em-producao'}), contextlib.redirect_stdout(io.StringIO()):
-            app = importlib.import_module('app').app
+        app = iniciar_app_teste()
         app.config['TESTING'] = True
         n = self.pedido()
         client = app.test_client()

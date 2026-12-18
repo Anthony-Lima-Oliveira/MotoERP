@@ -1,9 +1,5 @@
 """Testes com banco temporário. Rodar: py -m unittest discover -s tests -v."""
-import contextlib
-import io
-import os
 import sys
-import tempfile
 import unittest
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -12,11 +8,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from isolamento_sqlite import ambiente_sqlite_temporario, iniciar_app_teste
 from database import criar_tabelas, conectar
 from models.pedido import criar_pedido, mudar_status, reservado
 from models.venda import registrar_balcao, consultar_vendas, faturamento_diario, intervalo_periodo, em_centavos
 
-# Importar o app inicia o banco. Faça isso somente dentro de uma pasta de teste.
 # Em ambientes sem Flask, o fallback permite testar o modelo usando a função
 # de estoque original extraída da árvore sintática; os testes HTTP são pulados.
 try:
@@ -38,11 +34,7 @@ def estoque_original():
 
 class VendasTest(unittest.TestCase):
     def setUp(self):
-        self.pasta = tempfile.TemporaryDirectory()
-        self.cwd = os.getcwd()
-        os.chdir(self.pasta.name)
-        self.addCleanup(self.pasta.cleanup)
-        self.addCleanup(os.chdir, self.cwd)
+        self.enterContext(ambiente_sqlite_temporario())
         criar_tabelas()
         self.db = conectar()
         self.addCleanup(self.db.close)
@@ -179,10 +171,7 @@ class VendasTest(unittest.TestCase):
 
     @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
     def test_painel_operador_e_destinos_da_fila(self):
-        import importlib
-        from unittest.mock import patch
-        with patch.dict(os.environ, {'MOTOERP_SECRET_KEY': 'teste-local-nao-usar-em-producao'}), contextlib.redirect_stdout(io.StringIO()):
-            app = importlib.import_module('app').app
+        app = iniciar_app_teste()
         app.config['TESTING'] = True
         client = app.test_client()
         self.assertEqual(client.get('/home').status_code, 302)
@@ -241,10 +230,7 @@ class VendasTest(unittest.TestCase):
 
     @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
     def test_rotas_flask(self):
-        import importlib
-        from unittest.mock import patch
-        with patch.dict(os.environ, {'MOTOERP_SECRET_KEY':'teste-local-nao-usar-em-producao'}), contextlib.redirect_stdout(io.StringIO()):
-            app = importlib.import_module('app').app
+        app = iniciar_app_teste()
         app.config['TESTING']=True
         client=app.test_client()
         self.assertEqual(client.get('/vendas').status_code,302)
@@ -263,11 +249,7 @@ class VendasTest(unittest.TestCase):
 
     @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: teste HTTP não executado')
     def test_resumo_distingue_prejuizo_margem_indefinida_e_custo_ausente(self):
-        import importlib
-        from unittest.mock import patch
-
-        with patch.dict(os.environ, {'MOTOERP_SECRET_KEY': 'teste-local-nao-usar-em-producao'}):
-            app = importlib.import_module('app').app
+        app = iniciar_app_teste()
         client = app.test_client()
         with client.session_transaction() as sess:
             sess.update(user='admin', tipo='admin', instancia_login=app.config['INSTANCIA_LOGIN'])

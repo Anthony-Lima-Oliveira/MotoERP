@@ -1,10 +1,7 @@
 """Testes da central: banco temporário, Ollama simulado e rotas quando Flask disponível."""
 import contextlib
-import io
-import os
 import sqlite3
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -13,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from database import criar_tabelas, conectar
-from isolamento_sqlite import proteger_sqlite
+from isolamento_sqlite import ambiente_sqlite_temporario, iniciar_app_teste
 from models import atendimento as central
 from models.assistente import ErroAssistente, catalogo
 from models.conversa import responder
@@ -29,11 +26,7 @@ except ImportError:
 
 class AtendimentoTest(unittest.TestCase):
     def setUp(self):
-        pasta = tempfile.TemporaryDirectory()
-        self.addCleanup(pasta.cleanup)
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(pasta.name)
-        self.enterContext(proteger_sqlite(pasta.name))
+        self.enterContext(ambiente_sqlite_temporario())
         criar_tabelas()
         self.db = conectar()
         self.addCleanup(self.db.close)
@@ -159,9 +152,7 @@ class AtendimentoTest(unittest.TestCase):
         self.assertIn('Selecione ou crie um atendimento',vazio)
 
     def cliente_http(self, usuario='admin'):
-        import importlib
-        with patch.dict(os.environ, {'MOTOERP_SECRET_KEY':'teste-local-nao-usar-em-producao'}), contextlib.redirect_stdout(io.StringIO()):
-            app = importlib.import_module('app').app
+        app = iniciar_app_teste()
         app.config['TESTING'] = True
         client = app.test_client()
         if usuario:

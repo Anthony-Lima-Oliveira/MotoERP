@@ -1,22 +1,14 @@
 """Fluxo de Pedidos pelo cliente HTTP do Flask."""
-import os
-from pathlib import Path
-import tempfile
 import unittest
 from urllib.parse import urlsplit
 
 from database import conectar, criar_tabelas
+from isolamento_sqlite import ambiente_sqlite_temporario, iniciar_app_teste
 
 
 class PedidosTest(unittest.TestCase):
     def setUp(self):
-        if not os.environ.get('MOTOERP_SQLITE_TEST_ROOT'):
-            self.skipTest('Execute pelo isolamento_sqlite.py.')
-        pasta = tempfile.TemporaryDirectory()
-        self.addCleanup(pasta.cleanup)
-        anterior = Path.cwd()
-        os.chdir(pasta.name)
-        self.addCleanup(os.chdir, anterior)
+        self.enterContext(ambiente_sqlite_temporario())
         criar_tabelas()
         self.db = conectar()
         self.addCleanup(self.db.close)
@@ -26,8 +18,7 @@ class PedidosTest(unittest.TestCase):
                 ('pastilha', 'Pastilha', 35.50, 10),
             )
 
-        from app import app
-
+        app = iniciar_app_teste()
         self.client = app.test_client()
         with self.client.session_transaction() as sessao:
             sessao.update(user='operador', tipo='operador', pedido_csrf='csrf-pedidos',

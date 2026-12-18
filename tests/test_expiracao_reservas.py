@@ -1,17 +1,12 @@
 """Expiração de reservas: prazos, estoque, transições e integração HTTP."""
-import contextlib
-import importlib
-import io
-import os
 from datetime import datetime, timedelta
 from pathlib import Path
 import sys
-import tempfile
 import unittest
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from isolamento_sqlite import ambiente_sqlite_temporario, iniciar_app_teste
 
 from database import conectar, criar_tabelas
 from models.pedido import (
@@ -28,11 +23,7 @@ except ImportError:
 
 class ExpiracaoReservasTest(unittest.TestCase):
     def setUp(self):
-        pasta = tempfile.TemporaryDirectory()
-        self.addCleanup(pasta.cleanup)
-        atual = os.getcwd()
-        os.chdir(pasta.name)
-        self.addCleanup(os.chdir, atual)
+        self.enterContext(ambiente_sqlite_temporario())
         criar_tabelas()
         self.db = conectar()
         self.addCleanup(self.db.close)
@@ -134,8 +125,7 @@ class ExpiracaoReservasTest(unittest.TestCase):
     @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: integração HTTP não executada')
     def test_ao_acessar_erp_expira_e_mostra_motivo(self):
         numero = self.pedido(8, datetime.now() - timedelta(days=2))
-        with patch.dict(os.environ, {'MOTOERP_SECRET_KEY': 'teste-local-nao-usar-em-producao'}), contextlib.redirect_stdout(io.StringIO()):
-            app = importlib.import_module('app').app
+        app = iniciar_app_teste()
         app.config['TESTING'] = True
         client = app.test_client()
         self.assertEqual(client.get('/pedidos').status_code, 302)
@@ -152,8 +142,7 @@ class ExpiracaoReservasTest(unittest.TestCase):
     @unittest.skipUnless(TEM_FLASK, 'Flask indisponível: integração HTTP não executada')
     def test_post_nao_reanima_pedido_vencido(self):
         numero = self.pedido(4, datetime.now() - timedelta(days=2))
-        with patch.dict(os.environ, {'MOTOERP_SECRET_KEY': 'teste-local-nao-usar-em-producao'}), contextlib.redirect_stdout(io.StringIO()):
-            app = importlib.import_module('app').app
+        app = iniciar_app_teste()
         app.config['TESTING'] = True
         client = app.test_client()
         with client.session_transaction() as sess:

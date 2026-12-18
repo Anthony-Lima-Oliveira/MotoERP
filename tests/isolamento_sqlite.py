@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.request import url2pathname
 
 
 RAIZ_PROJETO = Path(__file__).resolve().parents[1]
@@ -35,11 +36,18 @@ def proteger_sqlite(pasta):
 
     def conectar(database, *args, **kwargs):
         nome = os.fsdecode(database)
-        if not nome or nome.startswith('file:'):
-            interromper("use um caminho simples no diretório temporário ou :memory:")
         em_memoria = nome == ':memory:'
-        origem = nome if em_memoria else caminho_permitido(nome)
-        conexao = conectar_original(origem, *args, **kwargs)
+        if nome.startswith('file:'):
+            uri, _, opcoes = nome.partition('?')
+            origem = caminho_permitido(url2pathname(uri[5:]))
+            if (not kwargs.get('uri') or uri != origem.as_uri()
+                    or opcoes not in ('mode=ro&immutable=1', 'mode=rw')):
+                interromper("URI SQLite não permitida")
+        else:
+            if not nome:
+                interromper("use um caminho simples no diretório temporário ou :memory:")
+            origem = nome if em_memoria else caminho_permitido(nome)
+        conexao = conectar_original(nome if nome.startswith('file:') else origem, *args, **kwargs)
         destinos = {schema: caminho for _, schema, caminho in conexao.execute('PRAGMA database_list')}
         principal = destinos.get('main')
         if (em_memoria and principal != '') or (
@@ -76,6 +84,7 @@ def ambiente_sqlite_temporario():
         )
         ambiente = {
             'MOTOERP_SQLITE_TEST_ROOT': str(pasta),
+            'MOTOERP_DB': str(pasta / 'erp.db'),
             'MOTOERP_SECRET_KEY': 'chave-do-ambiente-isolado-de-testes',
             'PYTHONPATH': os.pathsep.join((str(pasta), str(Path(__file__).resolve().parent), str(RAIZ_PROJETO))),
             'PYTHONDONTWRITEBYTECODE': '1',
@@ -102,9 +111,23 @@ def confirmar_banco_isolado():
     return Path(principal).resolve()
 
 
+def iniciar_app_teste():
+    """Usa o início operacional com um usuário sintético quando a suíte só testa rotas."""
+    if not os.environ.get('MOTOERP_SQLITE_TEST_ROOT') or not os.environ.get('MOTOERP_SECRET_KEY'):
+        interromper('inicie a aplicação dentro de ambiente_sqlite_temporario()')
+    from app import inicializar
+    from database import conectar
+
+    with closing(conectar()) as conn, conn:
+        conn.execute("""INSERT INTO usuarios(usuario, senha_hash, tipo)
+                        SELECT 'teste', '', 'operador' WHERE NOT EXISTS (SELECT 1 FROM usuarios)""")
+    return inicializar()
+
+
 if __name__ == '__main__':
     sys.path.insert(0, str(RAIZ_PROJETO))
-    with ambiente_sqlite_temporario():
+    with ambiente_sqlite_temporario() as pasta:
+        (pasta / 'erp.db').touch(exist_ok=False)
         confirmar_banco_isolado()
         suite = unittest.defaultTestLoader.discover(str(RAIZ_PROJETO / 'tests'))
         resultado = unittest.TextTestRunner(verbosity=1).run(suite)

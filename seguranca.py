@@ -45,7 +45,6 @@ def criar_tabela_usuarios(conn):
             tipo       TEXT NOT NULL CHECK (tipo IN ('admin', 'operador'))
         )
     """)
-    conn.commit()
 
 
 def validar_senha(senha):
@@ -55,6 +54,11 @@ def validar_senha(senha):
 
 def salvar_usuario(conn, usuario, senha, tipo):
     """Cria o usuário ou troca a senha/tipo dele."""
+    with conn:
+        _gravar_usuario(conn, usuario, senha, tipo)
+
+
+def _gravar_usuario(conn, usuario, senha, tipo):
     usuario = usuario.strip()
     if not usuario or len(usuario) > 40:
         raise ValueError("Nome de usuário inválido.")
@@ -66,21 +70,20 @@ def salvar_usuario(conn, usuario, senha, tipo):
            ON CONFLICT(usuario) DO UPDATE SET senha_hash=excluded.senha_hash, tipo=excluded.tipo""",
         (usuario, generate_password_hash(senha), tipo),
     )
-    conn.commit()
 
 
 def garantir_usuarios(conn):
-    """
-    Na primeira execução (tabela vazia) cria 'admin' e 'operador' com senhas
-    aleatórias e mostra no terminal UMA vez. Para trocar: py gerenciar_usuarios.py senha admin
-    """
-    criar_tabela_usuarios(conn)
+    """A preparação confirma as duas contas antes de exibir as senhas."""
     if conn.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]:
-        return
+        return {}
     senhas = {}
     for usuario in ("admin", "operador"):
         senhas[usuario] = secrets.token_urlsafe(9)
-        salvar_usuario(conn, usuario, senhas[usuario], usuario)
+        _gravar_usuario(conn, usuario, senhas[usuario], usuario)
+    return senhas
+
+
+def exibir_senhas_iniciais(senhas):
     print("=" * 60)
     print(" PRIMEIRO ACESSO: usuários criados. Anote as senhas agora,")
     print(" elas não serão mostradas de novo.")

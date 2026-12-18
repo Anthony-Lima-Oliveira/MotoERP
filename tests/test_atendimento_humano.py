@@ -1,16 +1,14 @@
 """Valida a transição de atendimento e o isolamento em banco temporário."""
 import contextlib
-import io
-import os
 import sqlite3
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from isolamento_sqlite import ambiente_sqlite_temporario, iniciar_app_teste
 from database import criar_tabelas, conectar
 from models import atendimento as central
 from models.assistente import catalogo
@@ -26,10 +24,7 @@ except ImportError:
 
 class AtendimentoHumanoTest(unittest.TestCase):
     def setUp(self):
-        pasta = tempfile.TemporaryDirectory()
-        self.addCleanup(pasta.cleanup)
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(pasta.name)
+        self.enterContext(ambiente_sqlite_temporario())
         criar_tabelas()
         self.db = conectar()
         self.addCleanup(self.db.close)
@@ -178,9 +173,7 @@ class AtendimentoHumanoTest(unittest.TestCase):
 
     @unittest.skipUnless(TEM_FLASK,'Flask indisponível: teste HTTP não executado')
     def test_rotas_sem_ollama_e_csrf(self):
-        import importlib
-        with patch.dict(os.environ,{'MOTOERP_SECRET_KEY':'teste-local-nao-usar-em-producao'}),contextlib.redirect_stdout(io.StringIO()):
-            app = importlib.import_module('app').app
+        app = iniciar_app_teste()
         app.config['TESTING'] = True
         client = app.test_client()
         with client.session_transaction() as sess: sess.update(user='admin',tipo='admin',csrf='teste-csrf',instancia_login=app.config['INSTANCIA_LOGIN'])
