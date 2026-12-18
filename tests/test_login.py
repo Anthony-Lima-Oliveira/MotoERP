@@ -1,19 +1,15 @@
 """Login, saída e reinício do ERP, sempre com banco e usuários temporários."""
-import contextlib
-import importlib
-import io
 import json
-import os
 from pathlib import Path
 import secrets
 import subprocess
 import sys
-import tempfile
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from isolamento_sqlite import ambiente_sqlite_temporario, iniciar_app_teste
 
 try:
     import flask
@@ -30,14 +26,7 @@ class LoginTest(unittest.TestCase):
     )
 
     def setUp(self):
-        self.pasta = tempfile.TemporaryDirectory()
-        self.addCleanup(self.pasta.cleanup)
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(self.pasta.name)
-
-        ambiente = patch.dict(os.environ, {'MOTOERP_SECRET_KEY': 'teste-local-nao-usar-em-producao'})
-        ambiente.start()
-        self.addCleanup(ambiente.stop)
+        self.enterContext(ambiente_sqlite_temporario())
 
         from database import criar_tabelas, conectar
         import seguranca
@@ -45,7 +34,6 @@ class LoginTest(unittest.TestCase):
         self.db = conectar()
         self.addCleanup(self.db.close)
         self.senha = secrets.token_urlsafe(24)
-        seguranca.criar_tabela_usuarios(self.db)
         seguranca.salvar_usuario(self.db, 'teste_admin', self.senha, 'admin')
         with self.db:
             self.db.execute(
@@ -56,9 +44,7 @@ class LoginTest(unittest.TestCase):
         falhas.start()
         self.addCleanup(falhas.stop)
 
-        # Importar app cria tabelas; por isso só o importamos na pasta temporária.
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.app = importlib.import_module('app').app
+        self.app = iniciar_app_teste()
         self.app.config['TESTING'] = True
         self.client = self.app.test_client()
 
@@ -146,17 +132,30 @@ class LoginTest(unittest.TestCase):
         self.conferir_login_sem_menu(client)
 
     def test_reinicio_bloqueia_todas_as_paginas_e_api(self):
+        from app import inicializar
+
         self.entrar()
         cookie_antigo = self.cookie()
-        with patch.dict(self.app.config, {'INSTANCIA_LOGIN': secrets.token_urlsafe(32)}):
-            for caminho in self.PAGINAS:
-                with self.subTest(caminho=caminho):
-                    client = self.cliente_com_cookie(cookie_antigo)
-                    resposta = client.get(caminho)
-                    self.assertEqual((resposta.status_code, resposta.location), (302, '/'))
-            client = self.cliente_com_cookie(cookie_antigo)
-            self.assertEqual(client.get('/api/notificacoes').status_code, 401)
-            self.conferir_login_sem_menu(self.cliente_com_cookie(cookie_antigo))
+        inicializar()
+        for caminho in self.PAGINAS:
+            with self.subTest(caminho=caminho):
+                client = self.cliente_com_cookie(cookie_antigo)
+                resposta = client.get(caminho)
+                self.assertEqual((resposta.status_code, resposta.location), (302, '/'))
+        client = self.cliente_com_cookie(cookie_antigo)
+        self.assertEqual(client.get('/api/notificacoes').status_code, 401)
+        self.conferir_login_sem_menu(self.cliente_com_cookie(cookie_antigo))
+
+    def test_sessao_nao_atravessa_bancos_com_a_mesma_chave(self):
+        from database import criar_tabelas
+
+        self.entrar()
+        cookie = self.cookie()
+        with ambiente_sqlite_temporario():
+            criar_tabelas()
+            iniciar_app_teste()
+            resposta = self.cliente_com_cookie(cookie).get('/home')
+            self.assertEqual((resposta.status_code, resposta.location), (302, '/'))
 
     def test_post_de_sessao_anterior_nao_modifica_dados(self):
         self.entrar()
@@ -175,7 +174,9 @@ class LoginTest(unittest.TestCase):
             '/add_produto', '/produtos/a/editar', '/delete_produto/a', '/movimentar',
             '/pedidos', '/vendas', '/atendimento', '/assistente', '/api/notificacoes/1/ler',
         )
-        with patch.dict(self.app.config, {'INSTANCIA_LOGIN': secrets.token_urlsafe(32)}), patch('app.responder') as modelo:
+        from app import inicializar
+        inicializar()
+        with patch('app.responder') as modelo:
             for caminho in caminhos:
                 with self.subTest(caminho=caminho):
                     client = self.cliente_com_cookie(cookie_antigo)
@@ -196,7 +197,8 @@ class LoginTest(unittest.TestCase):
         codigo = '''
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from app import app
+from app import inicializar
+app = inicializar()
 entrada = json.load(sys.stdin)
 client = app.test_client()
 saida = {}

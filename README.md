@@ -102,16 +102,50 @@ Instale as dependências
 pip install flask
 ```
 
-Execute
+## Iniciar o MotoERP
 
-```bash
-python app.py
+Com o banco preparado, execute na pasta do projeto.
+
+```powershell
+py app.py
 ```
 
-A aplicação ficará disponível em:
+Abra [http://127.0.0.1:5000](http://127.0.0.1:5000). O caminho padrão é o
+`erp.db` ao lado de `database.py`, mesmo ao chamar o script de outra pasta.
+Para usar outro arquivo, defina `MOTOERP_DB` com o caminho absoluto antes
+de preparar e iniciar. Use o mesmo destino para gerenciar usuários.
 
+## Preparar um banco novo ou migrar um existente
+
+Se faltar o banco, uma atualização do esquema ou os usuários iniciais, o
+servidor para antes de gravar. Confira o destino. Para migrar um banco
+existente, feche as instâncias do MotoERP, valide o backup e obtenha
+autorização antes de executar o comando de preparação.
+
+```powershell
+py app.py --preparar-banco
 ```
-http://127.0.0.1:5000
+
+O comando cria as tabelas ou aplica as migrações previstas e termina sem
+iniciar o servidor. Se a tabela de usuários estiver vazia, guarde as senhas
+iniciais exibidas uma única vez. Em seguida, execute `py app.py`.
+
+Importar `app` registra as rotas sem abrir o SQLite ou criar a chave de sessão.
+Para WSGI, use `app:inicializar()`. Servir o objeto importado sem inicialização
+retorna HTTP 503. O servidor usa o caminho validado até a próxima inicialização.
+Na inicialização operacional, após validar o banco, o MotoERP carrega ou gera
+a chave e recupera mensagens pendentes do WhatsApp quando há número e
+operador configurados. Um banco com recuperação pendente deve ser verificado
+antes de prosseguir. Preserve os arquivos auxiliares do SQLite.
+
+## Testes
+
+O executor Python usa bancos temporários protegidos, inclusive nos
+subprocessos. Execute os testes na pasta do projeto.
+
+```powershell
+py -B tests/isolamento_sqlite.py
+node --test tests/test_acabamento_navegacao.mjs tests/test_vendas_navegacao.mjs
 ```
 
 ---

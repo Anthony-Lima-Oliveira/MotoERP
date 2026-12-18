@@ -5,9 +5,10 @@ Gerencia os usuários do MotoERP pelo terminal.
   py gerenciar_usuarios.py senha admin          (troca a senha)
   py gerenciar_usuarios.py criar maria operador (cria usuário; tipo: admin ou operador)
 """
+import sqlite3
 import sys
 from getpass import getpass
-from database import conectar, criar_tabelas
+from database import BancoNaoPreparado, conectar, validar_banco
 import seguranca
 
 
@@ -19,9 +20,12 @@ def pedir_senha():
 
 
 def main(args):
-    criar_tabelas()
-    conn = conectar()
-    seguranca.criar_tabela_usuarios(conn)
+    try:
+        destino = validar_banco(exigir_usuarios=False)
+        conn = conectar(destino)
+    except (BancoNaoPreparado, ValueError, sqlite3.Error, OSError) as erro:
+        print(f'Não foi possível abrir o banco. {erro}', file=sys.stderr)
+        return 1
     try:
         if args[:1] == ["listar"]:
             for usuario, tipo in conn.execute("SELECT usuario, tipo FROM usuarios ORDER BY usuario"):

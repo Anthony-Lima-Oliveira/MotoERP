@@ -4,14 +4,13 @@ import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import hmac
 import importlib
-import io
 import json
 import os
 from threading import Barrier
 import unittest
 from unittest.mock import patch
 
-from isolamento_sqlite import ambiente_sqlite_temporario
+from isolamento_sqlite import ambiente_sqlite_temporario, iniciar_app_teste
 from models.pedido import criar_pedido, reservado
 
 
@@ -31,14 +30,11 @@ class AmbienteWhatsApp(unittest.TestCase):
     def setUp(self):
         self.enterContext(ambiente_sqlite_temporario())
         self.enterContext(patch.dict(os.environ, CONFIGURACAO, WHATSAPP_OPERADOR=''))
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.modulo = importlib.import_module('app')
-        # Outra suíte pode já ter importado o app em seu próprio banco temporário.
+        self.modulo = importlib.import_module('app')
         self.modulo.criar_tabelas()
-        self.client = self.modulo.app.test_client()
+        self.client = iniciar_app_teste().test_client()
 
     def configurar_operadores(self, conn, responsavel, *outros):
-        self.modulo.seguranca.criar_tabela_usuarios(conn)
         with conn:
             conn.executemany("INSERT INTO usuarios(usuario, senha_hash, tipo) VALUES (?, '', 'operador')",
                              [(nome,) for nome in (responsavel, *outros)])

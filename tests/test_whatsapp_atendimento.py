@@ -140,7 +140,7 @@ class WhatsAppAtendimentoTest(AmbienteWhatsApp):
         self.assertEqual(len(self.atendimentos()), 2)
 
     def reiniciar(self):
-        subprocess.run([sys.executable, '-B', '-c', 'import app'], check=True, timeout=20,
+        subprocess.run([sys.executable, '-B', '-c', 'import app; app.inicializar()'], check=True, timeout=20,
                        stdout=subprocess.DEVNULL)
 
     def test_dois_pares_disputando_um_vinculo_parcial_nao_escolhem_pela_ordem(self):
@@ -185,6 +185,8 @@ class WhatsAppAtendimentoTest(AmbienteWhatsApp):
         self.assertEqual(self.atendimentos(), [])
 
         os.environ['WHATSAPP_OPERADOR'] = 'ana'
+        subprocess.run([sys.executable, '-B', '-c', 'import app'], check=True, timeout=20)
+        self.assertEqual(self.vinculos(), {'1': None, '2': None, '3': None})
         self.reiniciar()
         cid = self.vinculos()['1']
         self.assertIsNotNone(cid)
