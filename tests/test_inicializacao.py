@@ -154,6 +154,29 @@ except sqlite3.OperationalError:
                              .fetchall(), [('histórico', None)])
         self.assertEqual(self.iniciar().returncode, 0)
 
+    def test_orfao_interrompe_antes_da_chave_e_da_recuperacao_do_whatsapp(self):
+        self.preparar()
+        with closing(sqlite3.connect(self.banco)) as conn, conn:
+            conn.execute('PRAGMA foreign_keys=OFF')
+            conn.execute('DROP INDEX idx_vendas_data')
+            conn.execute("INSERT INTO assistente_confirmacoes VALUES ('sintetico', 999)")
+            conn.execute("""INSERT INTO whatsapp_mensagens_recebidas
+                (numero_id,mensagem_id,bsuid,texto) VALUES ('n','m','b','pendente')""")
+            operador = conn.execute('SELECT usuario FROM usuarios LIMIT 1').fetchone()[0]
+        self.ambiente.update(WHATSAPP_PHONE_NUMBER_ID='n', WHATSAPP_OPERADOR=operador)
+        antes = self.banco.read_bytes()
+        for args in ((), ('--preparar-banco',)):
+            resultado = self.iniciar(*args)
+            self.assertNotEqual(resultado.returncode, 0)
+            self.assertIn('integridade referencial', resultado.stderr)
+            self.assertIn('assistente_confirmacoes', resultado.stderr)
+            self.assertIn('pedidos', resultado.stderr)
+            self.assertNotIn('sintetico', resultado.stderr)
+            self.assertNotIn('--preparar-banco', resultado.stderr)
+            self.assertNotIn('SERVIDOR_INICIADO', resultado.stdout)
+            self.assertFalse((self.projeto / 'secret_key.txt').exists())
+            self.assertEqual(self.banco.read_bytes(), antes)
+
     def test_preparacao_incompativel_reverte_ddl_e_nao_cria_usuarios(self):
         with closing(sqlite3.connect(self.banco)) as conn:
             conn.execute('CREATE TABLE produtos (id TEXT PRIMARY KEY)')
@@ -199,7 +222,7 @@ raise SystemExit(1)
         protegida = self.pasta / 'restrita'
         protegida.mkdir()
         self.ambiente['MOTOERP_SQLITE_TEST_ROOT'] = str(protegida)
-        for modo in ('mode=rw', 'mode=ro&immutable=1'):
+        for modo in ('mode=rw', 'mode=ro', 'mode=ro&immutable=1'):
             with self.subTest(modo=modo):
                 resultado = self.executar('-c', 'import sqlite3,sys; sqlite3.connect(sys.argv[1], uri=True)',
                                           externa.as_uri() + '?' + modo)

@@ -1,4 +1,4 @@
-from contextlib import closing
+from contextlib import closing, contextmanager
 import os
 from pathlib import Path
 import sqlite3
@@ -30,6 +30,18 @@ COLUNAS = {
 }
 INDICES = {'idx_pedido_produto', 'idx_pedido_expiracao', 'idx_vendas_data',
            'idx_atendimento_usuario', 'idx_whatsapp_atendimento'}
+# Tabela de origem -> (coluna, tabela referenciada, coluna referenciada).
+CHAVES_ESTRANGEIRAS = {
+    'movimentacoes': ('produto_id', 'produtos', 'id'),
+    'pedido_itens': ('pedido_id', 'pedidos', 'id'),
+    'vendas': ('pedido_id', 'pedidos', 'id'),
+    'venda_itens': ('venda_id', 'vendas', 'id'),
+    'whatsapp_conversas': ('atendimento_id', 'atendimentos', 'id'),
+    'whatsapp_mensagens_recebidas': ('atendimento_id', 'whatsapp_conversas', 'atendimento_id'),
+    'assistente_confirmacoes': ('pedido_id', 'pedidos', 'id'),
+    'notificacoes_pedido': ('pedido_id', 'pedidos', 'id'),
+    'notificacoes_lidas': ('pedido_id', 'notificacoes_pedido', 'pedido_id'),
+}
 
 
 class BancoNaoPreparado(RuntimeError):
@@ -51,16 +63,29 @@ def caminho_banco():
     return caminho
 
 
+def _abrir(destino, *, uri=False):
+    conn = sqlite3.connect(destino, uri=uri)
+    try:
+        # O SQLite ignora a mudança se já houver uma transação aberta.
+        conn.execute('PRAGMA foreign_keys = ON')
+        if conn.execute('PRAGMA foreign_keys').fetchone() != (1,):
+            raise sqlite3.OperationalError('Não foi possível ativar as chaves estrangeiras do SQLite.')
+        return conn
+    except BaseException:
+        conn.close()
+        raise
+
+
 def conectar(destino=None):
     """A operação normal nunca cria um arquivo de banco ausente."""
     caminho = destino if destino is not None else caminho_banco()
-    return sqlite3.connect(caminho.as_uri() + '?mode=rw', uri=True)
+    return _abrir(caminho.as_uri() + '?mode=rw', uri=True)
 
 
 def _destino_inicial():
     caminho = caminho_banco()
-    # A leitura imutável não cria arquivos auxiliares e não consulta o WAL.
-    for sufixo in ('-wal', '-journal'):
+    # Nunca tentar recuperar um journal durante a inicialização.
+    for sufixo in ('-wal', '-shm', '-journal'):
         auxiliar = Path(str(caminho) + sufixo)
         if auxiliar.exists() and auxiliar.stat().st_size:
             raise sqlite3.OperationalError('Banco em uso ou com recuperação pendente. '
@@ -68,11 +93,34 @@ def _destino_inicial():
     return caminho
 
 
+def _verificar_modo(conn):
+    if conn.execute('PRAGMA main.journal_mode').fetchone() == ('wal',):
+        raise sqlite3.OperationalError('Banco em modo WAL. Verifique o banco antes de iniciar ou preparar.')
+
+
+@contextmanager
+def _leitura_inicial(caminho):
+    with closing(_abrir(caminho.as_uri() + '?mode=ro', uri=True)) as conn:
+        # Mantém o bloqueio de leitura até fechar. Em WAL o SQLite precisa
+        # obter acesso exclusivo antes de abrir o log, sem usar memória compartilhada.
+        if conn.execute('PRAGMA main.locking_mode=EXCLUSIVE').fetchone() != ('exclusive',):
+            raise sqlite3.OperationalError('Não foi possível proteger a leitura inicial do SQLite.')
+        conn.execute('BEGIN')
+        try:
+            _verificar_modo(conn)
+        except sqlite3.OperationalError as erro:
+            if getattr(erro, 'sqlite_errorcode', None) == sqlite3.SQLITE_IOERR_LOCK:
+                raise sqlite3.OperationalError('Não foi possível bloquear o banco para leitura. '
+                                               'Verifique se está em uso ou em modo WAL.') from erro
+            raise
+        yield conn
+
+
 def validar_banco(*, exigir_usuarios=True):
     caminho = _destino_inicial()
     if not caminho.is_file():
         raise BancoNaoPreparado(f'Banco não encontrado em {caminho}.')
-    with closing(sqlite3.connect(caminho.as_uri() + '?mode=ro&immutable=1', uri=True)) as conn:
+    with _leitura_inicial(caminho) as conn:
         pendencia = _pendencia(conn)
         if pendencia:
             raise BancoNaoPreparado(f'Migração pendente em {pendencia}.')
@@ -82,15 +130,37 @@ def validar_banco(*, exigir_usuarios=True):
 
 
 def _pendencia(conn):
+    violacao = conn.execute('PRAGMA foreign_key_check').fetchone()
+    if violacao:
+        filha, _, pai, _ = violacao
+        raise ValueError(f'Falha de integridade referencial em {filha} para {pai}. '
+                         'Verifique os registros órfãos em uma cópia do banco.')
     objetos = set(conn.execute('SELECT type, name FROM sqlite_schema'))
+    pendencia = None
+    colunas_atuais = {}
     for tabela, colunas in COLUNAS.items():
         presentes = [r[1] for r in conn.execute(f'PRAGMA table_info({tabela})')]
+        colunas_atuais[tabela] = presentes
         esperadas = colunas.split()
         if ('table', tabela) not in objetos or not set(esperadas).issubset(presentes):
-            return tabela
+            pendencia = pendencia or tabela
+            continue
         # Os INSERTs sem lista de colunas dependem da ordem e da quantidade exatas.
         if tabela in ('pedido_itens', 'venda_itens', 'assistente_conversas') and presentes != esperadas:
             raise ValueError(f'Ordem ou quantidade de colunas incompatível em {tabela}. Verifique o esquema.')
+    # Mesmo com migração pendente, uma tabela legada pode introduzir uma cascata.
+    for tabela in sorted(nome for tipo, nome in objetos if tipo == 'table'):
+        chave = CHAVES_ESTRANGEIRAS.get(tabela)
+        # Uma coluna ainda ausente (ex.: atendimento_id na 5B.1) virá com sua FK.
+        referencias = []
+        if chave and chave[0] in colunas_atuais[tabela]:
+            referencias.append((*chave, 'NO ACTION', 'NO ACTION'))
+        encontradas = conn.execute('''SELECT "from", "table", "to", on_update, on_delete
+                                      FROM pragma_foreign_key_list(?)''', (tabela,)).fetchall()
+        if encontradas != referencias:
+            raise ValueError(f'Chave estrangeira incompatível em {tabela}. Verifique o esquema e o backup.')
+    if pendencia:
+        return pendencia
     for indice in INDICES:
         if ('index', indice) not in objetos:
             return indice
@@ -108,8 +178,14 @@ def adicionar_coluna(cursor, tabela, coluna, definicao):
 def criar_tabelas(*, com_usuarios=False):
     from seguranca import criar_tabela_usuarios, garantir_usuarios
 
-    with closing(sqlite3.connect(_destino_inicial())) as conn, conn:
+    caminho = _destino_inicial()
+    if caminho.is_file():
+        with _leitura_inicial(caminho) as leitura:
+            # Pendências são migráveis. Incompatibilidades interrompem antes do DDL.
+            _pendencia(leitura)
+    with closing(_abrir(caminho)) as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
+        _verificar_modo(conn)
         _criar_tabelas(conn.cursor())
         criar_tabela_usuarios(conn)
         pendencia = _pendencia(conn)

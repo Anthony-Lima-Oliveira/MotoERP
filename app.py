@@ -422,12 +422,10 @@ def produtos():
         ordem = "nome"
     direcao = "desc" if request.args.get("dir") == "desc" else "asc"
 
-    conn = conectar()
-    cursor = conn.cursor()
-    cursor.execute(f"SELECT {COLUNAS_PRODUTO} FROM produtos")
-    todos = cursor.fetchall()
-    reservas = reservas_por_produto(cursor)
-    conn.close()
+    with closing(conectar()) as conn:
+        conn.execute("BEGIN")
+        todos = conn.execute(f"SELECT {COLUNAS_PRODUTO} FROM produtos").fetchall()
+        reservas = reservas_por_produto(conn.cursor())
 
     categorias = sorted({p[6] for p in todos if p[6]}, key=sem_acento)
 
@@ -475,22 +473,21 @@ def add_produto():
         flash(str(erro), "erro")
         return redirect("/produtos")
 
-    conn = conectar()
-    cursor = conn.cursor()
-
     try:
-        cursor.execute("""
-            INSERT INTO produtos (id, nome, preco, quantidade, custo, estoque_minimo, categoria)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (id, dados["nome"], dados["preco"], dados["quantidade"],
-              dados["custo"], dados["estoque_minimo"], dados["categoria"]))
-        conn.commit()
+        with closing(conectar()) as conn, conn:
+            conn.execute("""
+                INSERT INTO produtos (id, nome, preco, quantidade, custo, estoque_minimo, categoria)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (id, dados["nome"], dados["preco"], dados["quantidade"],
+                  dados["custo"], dados["estoque_minimo"], dados["categoria"]))
+    except sqlite3.Error as erro:
+        if getattr(erro, 'sqlite_errorcode', None) == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY:
+            flash(f"Já existe um produto com o ID {id}.", "erro")
+        else:
+            flash("Não foi possível cadastrar o produto. Tente novamente.", "erro")
+    else:
         flash("Produto adicionado com sucesso.", "ok")
         avisar_se_preco_abaixo_do_custo(dados)
-    except sqlite3.IntegrityError:
-        flash(f"Já existe um produto com o ID {id}.", "erro")
-    finally:
-        conn.close()
 
     return redirect("/produtos")
 
@@ -498,67 +495,61 @@ def add_produto():
 @app.route("/produtos/<id>/editar", methods=["GET", "POST"])
 @admin_required
 def editar_produto(id):
-    conn = conectar()
-    cursor = conn.cursor()
-    cursor.execute(f"SELECT {COLUNAS_PRODUTO} FROM produtos WHERE id=?", (id,))
-    produto = cursor.fetchone()
-
-    if not produto:
-        conn.close()
-        flash("Produto não encontrado.", "erro")
+    dados = None
+    try:
+        with closing(conectar()) as conn, conn:
+            if request.method == "POST":
+                conn.execute("BEGIN IMMEDIATE")
+            produto = conn.execute(f"SELECT {COLUNAS_PRODUTO} FROM produtos WHERE id=?", (id,)).fetchone()
+            if not produto:
+                flash("Produto não encontrado.", "erro")
+                return redirect("/produtos")
+            if request.method == "POST":
+                try:
+                    dados = ler_dados_produto(request.form, cadastrando=False)
+                except ValueError as erro:
+                    flash(str(erro), "erro")
+            if dados is None:
+                em_reserva = reservado(conn.cursor(), id)
+                linhas = conn.execute("SELECT DISTINCT categoria FROM produtos WHERE categoria IS NOT NULL")
+                categorias = sorted((c[0] for c in linhas), key=sem_acento)
+            else:
+                conn.execute("""
+                    UPDATE produtos SET nome=?, categoria=?, custo=?, preco=?, estoque_minimo=?
+                    WHERE id=?
+                """, (dados["nome"], dados["categoria"], dados["custo"],
+                      dados["preco"], dados["estoque_minimo"], id))
+    except sqlite3.Error:
+        flash("Não foi possível atualizar o produto. Tente novamente.", "erro")
         return redirect("/produtos")
 
-    em_reserva = reservado(cursor, id)
-
-    if request.method == "POST":
-        try:
-            dados = ler_dados_produto(request.form, cadastrando=False)
-        except ValueError as erro:
-            cursor.execute("SELECT DISTINCT categoria FROM produtos WHERE categoria IS NOT NULL")
-            categorias = sorted((c[0] for c in cursor.fetchall()), key=sem_acento)
-            conn.close()
-            flash(str(erro), "erro")
-            # mostra o formulário de novo, com o que a pessoa já tinha digitado
-            return render_template("editar_produto.html", p=produto, form=request.form, categorias=categorias, em_reserva=em_reserva)
-
-        cursor.execute("""
-            UPDATE produtos
-            SET nome=?, categoria=?, custo=?, preco=?, estoque_minimo=?
-            WHERE id=?
-        """, (dados["nome"], dados["categoria"], dados["custo"],
-              dados["preco"], dados["estoque_minimo"], id))
-        conn.commit()
-        conn.close()
-
-        flash(f"Produto {dados['nome']} atualizado.", "ok")
-        avisar_se_preco_abaixo_do_custo(dados)
-        return redirect("/produtos")
-
-    cursor.execute("SELECT DISTINCT categoria FROM produtos WHERE categoria IS NOT NULL")
-    categorias = sorted((c[0] for c in cursor.fetchall()), key=sem_acento)
-    conn.close()
-
-    return render_template("editar_produto.html", p=produto, form={}, categorias=categorias, em_reserva=em_reserva)
+    if dados is None:
+        return render_template("editar_produto.html", p=produto, form=request.form,
+                               categorias=categorias, em_reserva=em_reserva)
+    flash(f"Produto {dados['nome']} atualizado.", "ok")
+    avisar_se_preco_abaixo_do_custo(dados)
+    return redirect("/produtos")
 
 
 @app.route("/delete_produto/<id>", methods=["POST"])
 @admin_required
 def delete_produto(id):
-    conn = conectar()
-    cursor = conn.cursor()
-
-    cursor.execute("BEGIN IMMEDIATE")
-    if reservado(cursor, id):
-        conn.rollback()
-        conn.close()
-        flash("Cancele ou finalize os pedidos ativos antes de excluir o produto.", "erro")
-        return redirect("/produtos")
-    cursor.execute("DELETE FROM produtos WHERE id=?", (id,))
-
-    conn.commit()
-    conn.close()
-
-    flash("Produto excluído.", "ok")
+    try:
+        with closing(conectar()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if reservado(conn.cursor(), id):
+                raise ErroEstoque("Este produto possui reservas ativas e não pode ser excluído.")
+            if not conn.execute("DELETE FROM produtos WHERE id=?", (id,)).rowcount:
+                raise ErroEstoque("Produto não encontrado.")
+    except ErroEstoque as erro:
+        flash(str(erro), "erro")
+    except sqlite3.Error as erro:
+        if getattr(erro, 'sqlite_errorcode', None) == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
+            flash("Este produto possui movimentações registradas e não pode ser excluído.", "erro")
+        else:
+            flash("Não foi possível excluir o produto. Tente novamente.", "erro")
+    else:
+        flash("Produto excluído.", "ok")
     return redirect("/produtos")
 
 
@@ -589,22 +580,18 @@ def movimentar():
             flash("Quantidade inválida.", "erro")
             return voltar_para_movimentar(produto_id, tipo)
 
-        conn = conectar()
-        cursor = conn.cursor()
-
         try:
-            cursor.execute("BEGIN IMMEDIATE")
-            nome, novo_estoque = aplicar_movimentacao(
-                cursor, produto_id, tipo, quantidade, session["user"]
-            )
-            conn.commit()
+            with closing(conectar()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                nome, novo_estoque = aplicar_movimentacao(
+                    conn.cursor(), produto_id, tipo, quantidade, session["user"]
+                )
         except ErroEstoque as erro:
-            conn.rollback()
-            conn.close()
             flash(str(erro), "erro")
             return voltar_para_movimentar(produto_id, tipo)
-
-        conn.close()
+        except sqlite3.Error:
+            flash("Não foi possível registrar a movimentação. Tente novamente.", "erro")
+            return voltar_para_movimentar(produto_id, tipo)
 
         palavra = "Entrada" if tipo == "entrada" else "Saída"
         flash(f"{palavra} registrada: {quantidade} un. de {nome}. Estoque agora: {novo_estoque}.", "ok")
@@ -616,28 +603,23 @@ def movimentar():
     if tipo_sel not in ("entrada", "saida"):
         tipo_sel = ""
 
-    conn = conectar()
-    cursor = conn.cursor()
+    with closing(conectar()) as conn:
+        conn.execute("BEGIN")
+        linhas = conn.execute("SELECT id, nome, quantidade, estoque_minimo FROM produtos").fetchall()
+        reservas = reservas_por_produto(conn.cursor())
+        recentes = conn.execute("""
+            SELECT m.data, m.produto_id, p.nome, m.tipo, m.quantidade
+            FROM movimentacoes m
+            LEFT JOIN produtos p ON p.id = m.produto_id
+            ORDER BY m.id DESC
+            LIMIT 5
+        """).fetchall()
 
-    cursor.execute("SELECT id, nome, quantidade, estoque_minimo FROM produtos")
-    linhas = cursor.fetchall()
-    reservas = reservas_por_produto(cursor)
     # (id, nome, físico, mínimo, reservado): o disponível é físico − reservado
     lista_produtos = sorted(
         ((pid, nome, qtd, minimo, reservas.get(pid, 0)) for pid, nome, qtd, minimo in linhas),
         key=lambda p: sem_acento(p[1])
     )
-
-    cursor.execute("""
-        SELECT m.data, m.produto_id, p.nome, m.tipo, m.quantidade
-        FROM movimentacoes m
-        LEFT JOIN produtos p ON p.id = m.produto_id
-        ORDER BY m.id DESC
-        LIMIT 5
-    """)
-    recentes = cursor.fetchall()
-
-    conn.close()
 
     return render_template(
         "movimentar.html",
@@ -678,16 +660,11 @@ def historico():
     sql += " ORDER BY m.id DESC LIMIT ?"
     params.append(LIMITE_HISTORICO)
 
-    conn = conectar()
-    cursor = conn.cursor()
-
-    cursor.execute(sql, params)
-    movimentacoes = cursor.fetchall()
-
-    cursor.execute("SELECT id, nome FROM produtos")
-    lista_produtos = sorted(cursor.fetchall(), key=lambda p: sem_acento(p[1]))
-
-    conn.close()
+    with closing(conectar()) as conn:
+        conn.execute("BEGIN")
+        movimentacoes = conn.execute(sql, params).fetchall()
+        produtos = conn.execute("SELECT id, nome FROM produtos").fetchall()
+    lista_produtos = sorted(produtos, key=lambda p: sem_acento(p[1]))
 
     return render_template(
         "historico.html",
@@ -703,11 +680,9 @@ def historico():
 @app.route("/relatorio_estoque")
 @login_required
 def relatorio_estoque():
-    conn = conectar()
-    cursor = conn.cursor()
-    cursor.execute(f"SELECT {COLUNAS_PRODUTO} FROM produtos")
-    produtos = sorted(cursor.fetchall(), key=lambda p: sem_acento(p[1]))
-    conn.close()
+    with closing(conectar()) as conn:
+        linhas = conn.execute(f"SELECT {COLUNAS_PRODUTO} FROM produtos").fetchall()
+    produtos = sorted(linhas, key=lambda p: sem_acento(p[1]))
 
     total_itens = sum(p[3] for p in produtos)
     valor_venda = sum(p[2] * p[3] for p in produtos)

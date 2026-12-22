@@ -28,8 +28,24 @@ class MigracaoWhatsAppTest(AmbienteWhatsApp):
             self.assertEqual(conn.execute('SELECT texto, atendimento_id FROM whatsapp_mensagens_recebidas')
                              .fetchall(), [('Histórico', None)])
             self.assertEqual(conn.execute('SELECT * FROM whatsapp_conversas').fetchall(), [])
-            with self.assertRaises(sqlite3.IntegrityError):
+            with self.assertRaises(sqlite3.IntegrityError) as erro, conn:
                 conn.execute("INSERT INTO whatsapp_conversas(atendimento_id, numero_id) VALUES ('a', ?)", (NUMERO,))
+            self.assertEqual(erro.exception.sqlite_errorcode, sqlite3.SQLITE_CONSTRAINT_CHECK)
+
+    def test_conversa_exige_atendimento_e_mensagem_vinculada_exige_conversa(self):
+        with closing(self.modulo.conectar()) as conn:
+            with self.assertRaises(sqlite3.IntegrityError) as erro, conn:
+                conn.execute("INSERT INTO whatsapp_conversas(atendimento_id,numero_id,telefone) VALUES ('a',?,?)",
+                             (NUMERO, TELEFONE))
+            self.assertEqual(erro.exception.sqlite_errorcode, sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY)
+            with conn:
+                conn.execute("""INSERT INTO whatsapp_mensagens_recebidas(numero_id,mensagem_id,texto)
+                                VALUES (?, 'm', 'pendente')""", (NUMERO,))
+            with self.assertRaises(sqlite3.IntegrityError) as erro, conn:
+                conn.execute("UPDATE whatsapp_mensagens_recebidas SET atendimento_id='ausente'")
+            self.assertEqual(erro.exception.sqlite_errorcode, sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY)
+            self.assertEqual(conn.execute('SELECT atendimento_id FROM whatsapp_mensagens_recebidas').fetchall(),
+                             [(None,)])
 
 
 class WhatsAppAtendimentoTest(AmbienteWhatsApp):

@@ -138,6 +138,28 @@ a chave e recupera mensagens pendentes do WhatsApp quando há número e
 operador configurados. Um banco com recuperação pendente deve ser verificado
 antes de prosseguir. Preserve os arquivos auxiliares do SQLite.
 
+## Integridade referencial
+
+O MotoERP ativa e confere as chaves estrangeiras em cada conexão SQLite.
+O início operacional usa uma transação de leitura com os bloqueios do SQLite.
+Ele confere as nove referências previstas e procura registros órfãos antes de
+criar a chave de sessão ou recuperar mensagens. A preparação explícita repete
+essas verificações antes de confirmar a transação.
+
+Se houver divergência de chaves ou registros órfãos, interrompa a operação e
+investigue em uma cópia isolada. A ativação por si só dispensa migração.
+O MotoERP usa o modo de journal padrão do SQLite. Se detectar modo WAL ou
+arquivos auxiliares pendentes, interrompe o início e a preparação para evitar
+gravações durante a validação. Feche as instâncias e verifique o banco e o
+backup. Preserve os arquivos auxiliares junto ao banco.
+Durante a preparação, mantenha os outros processos fechados. Uma mudança
+externa para WAL entre a validação e a abertura de escrita pode criar arquivos
+auxiliares. O MotoERP confere o modo novamente antes de alterar o esquema.
+
+O administrador pode excluir produtos sem reservas ativas e sem movimentações.
+Uma movimentação de entrada ou saída protege o cadastro mesmo após o saldo
+chegar a zero. Finalizar um pedido registra uma saída e mantém essa proteção.
+
 ## Testes
 
 O executor Python usa bancos temporários protegidos, inclusive nos
