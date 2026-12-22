@@ -41,7 +41,7 @@ def proteger_sqlite(pasta):
             uri, _, opcoes = nome.partition('?')
             origem = caminho_permitido(url2pathname(uri[5:]))
             if (not kwargs.get('uri') or uri != origem.as_uri()
-                    or opcoes not in ('mode=ro&immutable=1', 'mode=rw')):
+                    or opcoes not in ('mode=ro', 'mode=rw')):
                 interromper("URI SQLite não permitida")
         else:
             if not nome:
