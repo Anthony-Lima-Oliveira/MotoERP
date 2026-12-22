@@ -154,6 +154,78 @@ except sqlite3.OperationalError:
                              .fetchall(), [('histórico', None)])
         self.assertEqual(self.iniciar().returncode, 0)
 
+    def test_migracoes_previstas_preservam_movimentacao_sem_usuario(self):
+        self.preparar()
+        with closing(sqlite3.connect(self.banco)) as conn, conn:
+            conn.execute('ALTER TABLE movimentacoes DROP COLUMN usuario')
+            conn.execute('ALTER TABLE atendimentos DROP COLUMN modo')
+            for coluna in ('custo', 'estoque_minimo', 'categoria'):
+                conn.execute(f'ALTER TABLE produtos DROP COLUMN {coluna}')
+            conn.execute("INSERT INTO produtos VALUES ('a', 'Vela', 10, 1)")
+            conn.execute("INSERT INTO movimentacoes VALUES (1, 'a', 'entrada', 1, '2026-01-01')")
+        antes = self.banco.read_bytes()
+        resultado = self.iniciar()
+        self.assertNotEqual(resultado.returncode, 0)
+        self.assertIn('py app.py --preparar-banco', resultado.stderr)
+        self.assertEqual(self.banco.read_bytes(), antes)
+        self.preparar()
+        with closing(sqlite3.connect(self.banco)) as conn:
+            self.assertEqual(conn.execute('SELECT produto_id, quantidade, usuario FROM movimentacoes')
+                             .fetchall(), [('a', 1, None)])
+        self.assertEqual(self.iniciar().returncode, 0)
+
+    def verificar_incompatibilidade(self, *mensagens, omitir=()):
+        antes = self.banco.read_bytes()
+        for args in ((), ('--preparar-banco',)):
+            with self.subTest(args=args):
+                resultado = self.iniciar(*args)
+                self.assertNotEqual(resultado.returncode, 0)
+                for mensagem in mensagens:
+                    self.assertIn(mensagem, resultado.stderr)
+                for texto in ('--preparar-banco', *omitir):
+                    self.assertNotIn(texto, resultado.stderr)
+                self.assertNotIn('SERVIDOR_INICIADO', resultado.stdout)
+                self.assertNotIn('Banco preparado', resultado.stdout)
+                self.assertFalse((self.projeto / 'secret_key.txt').exists())
+                self.assertEqual(self.banco.read_bytes(), antes)
+
+    def test_movimentacao_sem_produto_id_nao_recomenda_preparacao(self):
+        self.preparar()
+        with closing(sqlite3.connect(self.banco)) as conn, conn:
+            conn.execute('ALTER TABLE produtos DROP COLUMN categoria')
+            conn.execute('DROP TABLE movimentacoes')
+            conn.execute('''CREATE TABLE movimentacoes (
+                id INTEGER PRIMARY KEY, tipo TEXT, quantidade INTEGER, data TEXT, usuario TEXT)''')
+        self.verificar_incompatibilidade('Estrutura incompatível em movimentacoes', 'produto_id')
+
+    def test_falta_de_categoria_nao_oculta_nome_obrigatorio_do_produto(self):
+        self.preparar()
+        with closing(sqlite3.connect(self.banco)) as conn, conn:
+            conn.execute('ALTER TABLE produtos DROP COLUMN categoria')
+            conn.execute('ALTER TABLE produtos DROP COLUMN nome')
+        self.verificar_incompatibilidade('Estrutura incompatível em produtos', 'nome', omitir=('categoria',))
+
+    def test_produtos_sem_id_identifica_a_coluna_referenciada_ausente(self):
+        self.preparar()
+        with closing(sqlite3.connect(self.banco)) as conn, conn:
+            conn.execute('DROP TABLE produtos')
+            conn.execute('CREATE TABLE produtos (nome TEXT, preco REAL, quantidade INTEGER)')
+        self.verificar_incompatibilidade('Estrutura incompatível em produtos', 'ausentes: id')
+
+    def test_nome_de_coluna_migravel_ja_ocupado_impede_preparacao(self):
+        self.preparar()
+        with closing(sqlite3.connect(self.banco)) as conn, conn:
+            conn.execute('ALTER TABLE produtos RENAME COLUMN categoria TO CATEGORIA')
+        self.verificar_incompatibilidade('Estrutura incompatível em produtos', 'categoria')
+
+    def test_falta_de_usuario_nao_oculta_fk_ausente_em_movimentacoes(self):
+        self.preparar()
+        with closing(sqlite3.connect(self.banco)) as conn, conn:
+            conn.execute('DROP TABLE movimentacoes')
+            conn.execute('''CREATE TABLE movimentacoes (
+                id INTEGER PRIMARY KEY, produto_id TEXT, tipo TEXT, quantidade INTEGER, data TEXT)''')
+        self.verificar_incompatibilidade('Chave estrangeira incompatível em movimentacoes')
+
     def test_orfao_interrompe_antes_da_chave_e_da_recuperacao_do_whatsapp(self):
         self.preparar()
         with closing(sqlite3.connect(self.banco)) as conn, conn:
@@ -164,38 +236,48 @@ except sqlite3.OperationalError:
                 (numero_id,mensagem_id,bsuid,texto) VALUES ('n','m','b','pendente')""")
             operador = conn.execute('SELECT usuario FROM usuarios LIMIT 1').fetchone()[0]
         self.ambiente.update(WHATSAPP_PHONE_NUMBER_ID='n', WHATSAPP_OPERADOR=operador)
-        antes = self.banco.read_bytes()
-        for args in ((), ('--preparar-banco',)):
-            resultado = self.iniciar(*args)
-            self.assertNotEqual(resultado.returncode, 0)
-            self.assertIn('integridade referencial', resultado.stderr)
-            self.assertIn('assistente_confirmacoes', resultado.stderr)
-            self.assertIn('pedidos', resultado.stderr)
-            self.assertNotIn('sintetico', resultado.stderr)
-            self.assertNotIn('--preparar-banco', resultado.stderr)
-            self.assertNotIn('SERVIDOR_INICIADO', resultado.stdout)
-            self.assertFalse((self.projeto / 'secret_key.txt').exists())
-            self.assertEqual(self.banco.read_bytes(), antes)
+        self.verificar_incompatibilidade('integridade referencial', 'assistente_confirmacoes', 'pedidos',
+                                         omitir=('sintetico',))
 
-    def test_preparacao_incompativel_reverte_ddl_e_nao_cria_usuarios(self):
+    def test_estrutura_incompativel_e_diagnosticada_antes_de_disputar_escrita(self):
         with closing(sqlite3.connect(self.banco)) as conn:
             conn.execute('CREATE TABLE produtos (id TEXT PRIMARY KEY)')
-        antes = self.banco.read_bytes()
-        resultado = self.iniciar('--preparar-banco')
-        self.assertNotEqual(resultado.returncode, 0)
-        self.assertIn('produtos', resultado.stderr)
-        self.assertNotIn('Banco preparado', resultado.stdout)
-        self.assertEqual(self.banco.read_bytes(), antes)
+            conn.execute('BEGIN IMMEDIATE')
+            self.verificar_incompatibilidade('Estrutura incompatível em produtos', 'nome')
 
-    def test_falha_no_segundo_usuario_nao_deixa_primeiro_sem_senha_entregue(self):
+    def test_nome_ocupado_impede_criacao_da_tabela_ou_do_indice(self):
         self.preparar()
         with closing(sqlite3.connect(self.banco)) as conn, conn:
+            conn.execute('DROP INDEX idx_vendas_data')
+            conn.execute('CREATE TABLE idx_vendas_data (id INTEGER)')
+            conn.execute('ALTER TABLE produtos DROP COLUMN categoria')
+        self.verificar_incompatibilidade('Estrutura incompatível', 'idx_vendas_data')
+        with closing(sqlite3.connect(self.banco)) as conn, conn:
+            conn.execute('DROP TABLE idx_vendas_data')
+            conn.execute('DROP TABLE movimentacoes')
+            conn.execute('CREATE VIEW movimentacoes AS SELECT id FROM produtos')
+        self.verificar_incompatibilidade('Estrutura incompatível', 'movimentacoes')
+
+    def test_nome_de_gatilho_ocupado_nao_recomenda_recriacao(self):
+        self.preparar()
+        with closing(sqlite3.connect(self.banco)) as conn, conn:
+            conn.execute('DROP TRIGGER notificar_novo_pedido')
+            conn.execute('CREATE TRIGGER NOTIFICAR_NOVO_PEDIDO AFTER INSERT ON pedidos BEGIN SELECT 1; END')
+        self.verificar_incompatibilidade('Estrutura incompatível', 'notificar_novo_pedido')
+
+    def test_falha_no_segundo_usuario_reverte_migracao_e_primeiro_usuario(self):
+        self.preparar()
+        with closing(sqlite3.connect(self.banco)) as conn, conn:
+            conn.execute('ALTER TABLE movimentacoes DROP COLUMN usuario')
             conn.execute('DELETE FROM usuarios')
             conn.execute("""CREATE TRIGGER falha BEFORE INSERT ON usuarios
                 WHEN NEW.tipo='operador' BEGIN SELECT RAISE(ABORT, 'falha simulada'); END""")
+        antes = self.banco.read_bytes()
         resultado = self.iniciar('--preparar-banco')
         self.assertNotEqual(resultado.returncode, 0)
+        self.assertIn('falha simulada', resultado.stderr)
         self.assertNotIn('PRIMEIRO ACESSO', resultado.stdout)
+        self.assertEqual(self.banco.read_bytes(), antes)
         with closing(sqlite3.connect(self.banco)) as conn:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM usuarios').fetchone()[0], 0)
 

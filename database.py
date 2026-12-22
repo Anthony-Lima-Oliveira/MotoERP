@@ -28,6 +28,16 @@ COLUNAS = {
     'notificacoes_pedido': 'pedido_id',
     'notificacoes_lidas': 'usuario pedido_id lida_em',
 }
+# O preço antigo é o de venda. O custo fica vazio até ser informado.
+MIGRACOES_COLUNAS = {
+    ('produtos', 'custo'): 'REAL',
+    ('produtos', 'estoque_minimo'): 'INTEGER NOT NULL DEFAULT 5',
+    ('produtos', 'categoria'): 'TEXT',
+    ('movimentacoes', 'usuario'): 'TEXT',
+    ('whatsapp_mensagens_recebidas', 'atendimento_id'): 'TEXT REFERENCES whatsapp_conversas(atendimento_id)',
+}
+# A migração de modo pertence a criar_tabelas_atendimento.
+COLUNAS_MIGRAVEIS = MIGRACOES_COLUNAS.keys() | {('atendimentos', 'modo')}
 INDICES = {'idx_pedido_produto', 'idx_pedido_expiracao', 'idx_vendas_data',
            'idx_atendimento_usuario', 'idx_whatsapp_atendimento'}
 # Tabela de origem -> (coluna, tabela referenciada, coluna referenciada).
@@ -129,22 +139,47 @@ def validar_banco(*, exigir_usuarios=True):
     return caminho
 
 
-def _pendencia(conn):
-    violacao = conn.execute('PRAGMA foreign_key_check').fetchone()
-    if violacao:
-        filha, _, pai, _ = violacao
-        raise ValueError(f'Falha de integridade referencial em {filha} para {pai}. '
-                         'Verifique os registros órfãos em uma cópia do banco.')
-    objetos = set(conn.execute('SELECT type, name FROM sqlite_schema'))
+def _pendencia_objetos(objetos):
+    # Gatilhos têm um espaço de nomes separado de tabelas, índices e visões.
+    gerais = {nome.lower() for tipo, nome in objetos if tipo != 'trigger'}
+    gatilhos = {nome.lower() for tipo, nome in objetos if tipo == 'trigger'}
     pendencia = None
+    for tipo, nomes in (('table', COLUNAS), ('index', INDICES), ('trigger', ('notificar_novo_pedido',))):
+        ocupados = gatilhos if tipo == 'trigger' else gerais
+        for nome in nomes:
+            if (tipo, nome) in objetos:
+                continue
+            if nome in ocupados:
+                raise ValueError(f'Estrutura incompatível. O nome {nome} já está em uso. Verifique o esquema.')
+            pendencia = pendencia or nome
+    return pendencia
+
+
+def _pendencia(conn):
+    objetos = set(conn.execute('SELECT type, name FROM sqlite_schema'))
+    pendencia = _pendencia_objetos(objetos)
     colunas_atuais = {}
     for tabela, colunas in COLUNAS.items():
-        presentes = [r[1] for r in conn.execute(f'PRAGMA table_info({tabela})')]
+        if ('table', tabela) not in objetos:
+            continue
+        definicoes = conn.execute('SELECT name, hidden FROM pragma_table_xinfo(?)', (tabela,)).fetchall()
+        presentes = [nome for nome, oculta in definicoes if not oculta]
         colunas_atuais[tabela] = presentes
         esperadas = colunas.split()
-        if ('table', tabela) not in objetos or not set(esperadas).issubset(presentes):
+        ausentes = [nome for nome in esperadas if nome not in presentes]
+        incompativeis = [nome for nome in ausentes if (tabela, nome) not in COLUNAS_MIGRAVEIS]
+        if incompativeis:
+            nomes = ', '.join(incompativeis)
+            raise ValueError(f'Estrutura incompatível em {tabela}. Colunas obrigatórias ausentes: {nomes}. '
+                             'Verifique o esquema e o backup.')
+        if ausentes:
+            # ADD COLUMN também conflita com colunas geradas ou com outra capitalização.
+            ocupadas = {nome.lower() for nome, _ in definicoes}
+            for nome in ausentes:
+                if nome in ocupadas:
+                    raise ValueError(f'Estrutura incompatível em {tabela}. O nome da coluna {nome} '
+                                     'já está em uso. Verifique o esquema.')
             pendencia = pendencia or tabela
-            continue
         # Os INSERTs sem lista de colunas dependem da ordem e da quantidade exatas.
         if tabela in ('pedido_itens', 'venda_itens', 'assistente_conversas') and presentes != esperadas:
             raise ValueError(f'Ordem ou quantidade de colunas incompatível em {tabela}. Verifique o esquema.')
@@ -159,13 +194,12 @@ def _pendencia(conn):
                                       FROM pragma_foreign_key_list(?)''', (tabela,)).fetchall()
         if encontradas != referencias:
             raise ValueError(f'Chave estrangeira incompatível em {tabela}. Verifique o esquema e o backup.')
-    if pendencia:
-        return pendencia
-    for indice in INDICES:
-        if ('index', indice) not in objetos:
-            return indice
-    if ('trigger', 'notificar_novo_pedido') not in objetos:
-        return 'notificar_novo_pedido'
+    violacao = conn.execute('PRAGMA foreign_key_check').fetchone()
+    if violacao:
+        filha, _, pai, _ = violacao
+        raise ValueError(f'Falha de integridade referencial em {filha} para {pai}. '
+                         'Verifique os registros órfãos em uma cópia do banco.')
+    return pendencia
 
 
 def adicionar_coluna(cursor, tabela, coluna, definicao):
@@ -219,20 +253,12 @@ def _criar_tabelas(cursor):
 )
 """)
 
-    # Migrações: bancos criados em versões antigas ganham as colunas novas.
-    # "preco" continua sendo o preço de VENDA. "custo" fica vazio (NULL)
-    # nos produtos antigos até alguém informar.
-    adicionar_coluna(cursor, "produtos", "custo", "REAL")
-    adicionar_coluna(cursor, "produtos", "estoque_minimo", "INTEGER NOT NULL DEFAULT 5")
-    adicionar_coluna(cursor, "produtos", "categoria", "TEXT")
-    adicionar_coluna(cursor, "movimentacoes", "usuario", "TEXT")
-
     criar_tabelas_pedidos(cursor)
     criar_tabelas_vendas(cursor)
     criar_tabelas_atendimento(cursor)
     criar_tabelas_whatsapp(cursor)
-    adicionar_coluna(cursor, "whatsapp_mensagens_recebidas", "atendimento_id",
-                     "TEXT REFERENCES whatsapp_conversas(atendimento_id)")
+    for (tabela, coluna), definicao in MIGRACOES_COLUNAS.items():
+        adicionar_coluna(cursor, tabela, coluna, definicao)
     cursor.execute("""CREATE INDEX IF NOT EXISTS idx_whatsapp_atendimento
                       ON whatsapp_mensagens_recebidas(atendimento_id)""")
     cursor.execute("CREATE TABLE IF NOT EXISTS assistente_confirmacoes (token TEXT PRIMARY KEY, pedido_id INTEGER NOT NULL REFERENCES pedidos(id))")
