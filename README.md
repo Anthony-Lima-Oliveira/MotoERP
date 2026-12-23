@@ -160,13 +160,71 @@ O administrador pode excluir produtos sem reservas ativas e sem movimentações.
 Uma movimentação de entrada ou saída protege o cadastro mesmo após o saldo
 chegar a zero. Finalizar um pedido registra uma saída e mantém essa proteção.
 
+## Homologação local do WhatsApp (5B.3A)
+
+Use o PowerShell na raiz do repositório. A pasta `MotoERP-Homologacao`
+fica ao lado dele. Para uma instalação nova, prepare o ambiente uma vez.
+
+```powershell
+py -3.14 -m venv ..\MotoERP-Homologacao\venv
+..\MotoERP-Homologacao\venv\Scripts\python.exe -m pip --require-virtualenv install -r requirements-homologacao.txt
+New-Item -ItemType Directory -Path ..\MotoERP-Homologacao\dados
+```
+
+Em dois terminais exclusivos de homologação, defina o destino e o operador.
+As variáveis valem apenas para a sessão atual. Feche esses terminais ao terminar.
+
+```powershell
+$pythonTeste = '..\MotoERP-Homologacao\venv\Scripts\python.exe'
+$env:MOTOERP_SQLITE_TEST_ROOT = (Resolve-Path ..\MotoERP-Homologacao\dados).Path
+$env:MOTOERP_DB = Join-Path $env:MOTOERP_SQLITE_TEST_ROOT 'whatsapp_homologacao.db'
+$env:WHATSAPP_OPERADOR = 'operador'
+```
+
+No primeiro terminal, com os servidores parados, escolha uma senha fictícia
+de pelo menos oito caracteres iniciada por `teste-`. Guarde-a para o login.
+Para criar um banco novo com apenas o operador, use `preparar`. Esse comando
+recusa um banco existente. Se o banco já foi preparado e a senha descartável
+não estiver disponível, use `senha` para trocar apenas a senha do operador.
+
+```powershell
+$acao = Read-Host 'preparar (banco novo) ou senha (operador existente)'
+if ($acao -cnotin 'preparar', 'senha') { throw 'Ação inválida' }
+$senhaTeste = Read-Host 'Senha fictícia' -AsSecureString
+$env:MOTOERP_SENHA_TESTE = [System.Net.NetworkCredential]::new('', $senhaTeste).Password
+try { & $pythonTeste -B homologacao.py $acao } finally { $env:MOTOERP_SENHA_TESTE = $null }
+```
+
+No primeiro terminal, execute `& $pythonTeste -B homologacao.py central`.
+Acesse [a Central local](http://127.0.0.1:8090/atendimento) com o operador
+de teste. O cookie tem nome próprio e a chave de sessão muda a cada início.
+
+No segundo terminal, use somente dados fictícios. O prefixo `teste-` evita
+usar por engano os IDs numéricos da conta oficial.
+
+```powershell
+$env:WHATSAPP_WABA_ID = 'teste-conta'
+$env:WHATSAPP_PHONE_NUMBER_ID = 'teste-numero'
+$env:WHATSAPP_VERIFY_TOKEN = 'teste-' + [guid]::NewGuid().ToString('N')
+$env:WHATSAPP_APP_SECRET = 'teste-' + [guid]::NewGuid().ToString('N')
+& $pythonTeste -B homologacao.py receptor
+```
+
+O receptor atende somente `GET` e `POST` em
+`http://127.0.0.1:8091/webhooks/whatsapp`. O GET verifica o desafio.
+O POST exige a assinatura HMAC-SHA256 sobre os bytes originais, inclusive
+em testes. Atualize a Central para ver o histórico em modo de leitura.
+Encerre cada processo com Ctrl+C. Mantenha ambos sem túnel nesta fase.
+
 ## Testes
 
 O executor Python usa bancos temporários protegidos, inclusive nos
-subprocessos. Execute os testes na pasta do projeto.
+subprocessos. A suíte inclui dois servidores Waitress em portas locais
+temporárias e testa a entrega até o HTML autenticado da Central.
+Use o ambiente virtual acima na pasta do projeto.
 
 ```powershell
-py -B tests/isolamento_sqlite.py
+..\MotoERP-Homologacao\venv\Scripts\python.exe -B tests/isolamento_sqlite.py
 node --test tests/test_acabamento_navegacao.mjs tests/test_vendas_navegacao.mjs
 ```
 
